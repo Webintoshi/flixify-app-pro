@@ -1,0 +1,224 @@
+name: Verify Flixify Pro for macOS 1.1.0 (8)
+
+on:
+  push:
+    branches: [release/verify-macos-1.1.0-build8]
+    paths: [.github/workflows/verify-native-mac-zip.yml]
+
+permissions: {}
+
+env:
+  EXPECTED_BYTES: '42182206'
+  EXPECTED_SHA: 'f6fedffbe7fe2b8bfd73cc1dfcf7ac907a312c4f59dea8ffec4edbfde51a1497'
+  FILENAME: 'Flixify-Pro-1.1.0-build8-macos-universal.zip'
+  PUBLIC_URL: 'https://github.com/Webintoshi/flixify-app-pro/releases/download/macos-v1.1.0-build8/Flixify-Pro-1.1.0-build8-macos-universal.zip'
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 15
+    # GitHub only exposes draft releases to collaborators allowed to push. This job uses GETs.
+    permissions:
+      contents: write
+    env:
+      EXPECTED_TEAM: '26C2HV4V94'
+      EXPECTED_CERT: '2D33744D796A285797040B9E13EC8ACBD8D4762F'
+      EXPECTED_MANIFEST: '136ab8e120686386d54678ec0b2c3c58fd2ff20df86f730efa8e42966aa48b09'
+    steps:
+      - name: Retrieve the pinned build 8 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_BYTES" =~ ^[1-9][0-9]*$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_CERT" =~ ^[0-9A-Fa-f]{40}$ && "$EXPECTED_MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          (( EXPECTED_BYTES < 536870912 ))
+          cd "$RUNNER_TEMP"
+          matches_pin() {
+            [[ "$(stat -f %z candidate.part)" == "$EXPECTED_BYTES" ]] &&
+              printf '%s  candidate.part\n' "$EXPECTED_SHA" | shasum -a 256 --check --status
+          }
+          source=''
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > release-list.json &&
+             jq -r --arg n "$FILENAME" --argjson bytes "$EXPECTED_BYTES" --arg sha "sha256:$EXPECTED_SHA" '
+               [.[][] | select(.draft) | .assets[] |
+                 select(.name == $n and .state == "uploaded" and .size == $bytes and (.digest == null or .digest == $sha)) |
+                 .id] | sort | reverse | .[]
+             ' release-list.json > asset-ids.txt; then
+            while IFS= read -r asset; do
+              if gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > candidate.part && matches_pin; then
+                source='private draft asset'
+                break
+              fi
+            done < asset-ids.txt
+          fi
+          if [[ -z "$source" ]]; then
+            if env -u GH_TOKEN curl -q -fL --silent --show-error --proto '=https' --proto-redir '=https' \
+                --header 'Authorization:' --header 'Cookie:' --connect-timeout 10 --max-time 90 \
+                --output candidate.part "$PUBLIC_URL" && matches_pin; then
+              source='anonymous public release asset'
+            fi
+          fi
+          [[ -n "$source" ]] || { echo 'candidate unavailable, signing not yet evaluated' >&2; exit 1; }
+          mv candidate.part "$FILENAME"
+          echo "Retrieved pinned ZIP from $source."
+
+      - name: Assess both copies of the signed product on a fresh Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import hashlib, json, os, plistlib, re, stat, subprocess, zipfile
+          from pathlib import Path, PurePosixPath
+
+          env = os.environ
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def run(*cmd, stderr=False):
+              p = subprocess.run(cmd, capture_output=True)
+              if p.returncode:
+                  raise SystemExit(f"{Path(cmd[0]).name} {cmd[1]} exited {p.returncode} for {Path(cmd[-1]).name}")
+              return (p.stdout + (p.stderr if stderr else b"")).decode(errors="replace").strip()
+
+          def sha_file(path):
+              h = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for chunk in iter(lambda: stream.read(1024*1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def manifest(app):
+              rows = []
+              for p in (app, *sorted(app.rglob("*"))):
+                  mode = p.lstat().st_mode
+                  if stat.S_ISLNK(mode):
+                      target = os.readlink(p)
+                      require(not os.path.isabs(target) and p.resolve(strict=True).is_relative_to(app.resolve()), "External bundle symlink")
+                      content = ["symlink", target]
+                  elif stat.S_ISDIR(mode):
+                      content = ["dir"]
+                  elif stat.S_ISREG(mode):
+                      content = ["file", p.stat().st_size, sha_file(p)]
+                  else:
+                      raise SystemExit("Unexpected bundle entry")
+                  rows.append([str(p.relative_to(app)), stat.S_IMODE(mode), content])
+              return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+          def assess(app):
+              with (app / "Contents/Info.plist").open("rb") as stream:
+                  info = plistlib.load(stream)
+              expected = {"CFBundleIdentifier":"vip.flixify.mac", "CFBundleVersion":"8", "CFBundleShortVersionString":"1.1.0",
+                          "LSMinimumSystemVersion":"13.0", "CFBundleExecutable":"FlixifyMac", "FlixifyBuildConfiguration":"release"}
+              require(all(info.get(k) == value for k, value in expected.items()), "Bundle metadata mismatch")
+              require((app / "Contents/CodeResources").is_file(), "Missing stapled ticket file")
+              require(manifest(app) == env["EXPECTED_MANIFEST"], "Extracted app does not match Xcode export")
+              fingerprint = env["EXPECTED_CERT"].upper()
+              team = env["EXPECTED_TEAM"]
+              designated = (f'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+                            f'and certificate leaf[subject.OU] = "{team}" and certificate leaf = H"{fingerprint}"')
+              run("codesign", "--verify", "--deep", "--strict", "--all-architectures", str(app))
+              run("codesign", "--verify", "--strict", "--all-architectures", "-R=" + designated, str(app))
+              binaries = []
+              for binary in sorted(app.rglob("*")):
+                  if binary.is_symlink() or not binary.is_file() or "Mach-O" not in run("file", "-b", str(binary)):
+                      continue
+                  require(sorted(run("lipo", "-archs", str(binary)).split()) == ["arm64","x86_64"], "Non-universal binary")
+                  run("codesign", "--verify", "--strict", "--all-architectures", "-R=" + designated, str(binary))
+                  for arch in ("arm64", "x86_64"):
+                      details = run("codesign", "--display", "--verbose=4", "--arch", arch, str(binary), stderr=True)
+                      require("TeamIdentifier=" + team in details.splitlines() and "(runtime)" in details, "Unexpected team or runtime flags")
+                      commands = run("otool", "-arch", arch, "-l", str(binary)).split("Load command ")
+                      minimum = []
+                      for command in commands:
+                          if re.search(r"^\s*cmd LC_BUILD_VERSION$", command, re.M):
+                              require(re.search(r"^\s*platform (1|MACOS|macos)$", command, re.M), "Non-macOS platform")
+                              minimum.extend(re.findall(r"^\s*minos ([0-9.]+)$", command, re.M))
+                          elif re.search(r"^\s*cmd LC_VERSION_MIN_MACOSX$", command, re.M):
+                              minimum.extend(re.findall(r"^\s*version ([0-9.]+)$", command, re.M))
+                      require(len(minimum) == 1, "Missing or ambiguous macOS deployment target")
+                      require(tuple(map(int, minimum[0].split("."))) <= (13, 0, 0), "Binary requires a newer macOS than advertised")
+                  binaries.append(str(binary.relative_to(app)))
+              require("Contents/MacOS/FlixifyMac" in binaries and any("VLCKit.framework/" in s for s in binaries), "Bundled code missing")
+              run("xcrun", "stapler", "validate", str(app))
+              assessment = run("/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose=4", str(app), stderr=True)
+              require("source=Notarized Developer ID" in assessment.splitlines(), "Unexpected Gatekeeper trust source")
+              return {"signatureVerifiedAllArchitectures": True, "approvedCertificateAndTeamVerified": True,
+                      "stapledTicketValidated": True, "gatekeeperSource": "Notarized Developer ID",
+                      "machOCount": len(binaries), "certificateSha1": fingerprint, "teamIdentifier": team,
+                      "minimumSystemVersionVerified": "13.0"}
+
+          def extract(archive, into):
+              with zipfile.ZipFile(archive) as z:
+                  entries = z.infolist()
+                  require(entries and len(entries) < 100000 and sum(i.file_size for i in entries) < 1024**3, "Unexpected archive size")
+                  for i in entries:
+                      path = PurePosixPath(i.filename)
+                      require(not path.is_absolute() and ".." not in path.parts and path.parts and path.parts[0] in {"Flixify Pro.app", "__MACOSX"}, "Invalid ZIP path")
+              into.mkdir()
+              run("ditto", "-x", "-k", str(archive), str(into))
+              return into/"Flixify Pro.app"
+
+          candidate = Path(env["FILENAME"])
+          original = extract(candidate, Path("first-copy"))
+          first = assess(original)
+          run("ditto", "-c", "-k", "--keepParent", "--sequesterRsrc", str(original), "round-trip.zip")
+          extracted = extract(Path("round-trip.zip"), Path("second-copy"))
+          second = assess(extracted)
+          require(sha_file(candidate) == env["EXPECTED_SHA"] and candidate.stat().st_size == int(env["EXPECTED_BYTES"]), "Candidate changed")
+          digest = manifest(original)
+          require(digest == manifest(extracted) == env["EXPECTED_MANIFEST"], "Bundle changed in round trip")
+          proof = {"schema": 1, "format": "zip", "bundleIdentifier":"vip.flixify.mac","versionName":"1.1.0", "buildNumber":8,
+                   "sha256":env["EXPECTED_SHA"],"sizeBytes":int(env["EXPECTED_BYTES"]), "architectures":["arm64","x86_64"],
+                   "publicDistributionReady":True,"extractedAppMatchesSource":True,"sourceValidation":first,"extractedValidation":second,
+                   "sourceAppManifestSha256":digest, "extractedAppManifestSha256":digest, "githubRunId":env["GITHUB_RUN_ID"],
+                   "githubRunAttempt":env["GITHUB_RUN_ATTEMPT"], "githubCommit":env["GITHUB_SHA"],"runnerOSVersion":run("sw_vers","-productVersion"),
+                   "verificationLocation":"GitHub-hosted macOS runner. First copy matches Xcode export by content/type/permissions/link manifest; second copy independently repackaged and reassessed."}
+          report = json.dumps(proof, separators=(",",":"))
+          Path("zip-release-proof.json").write_text(report, encoding="utf-8")
+          print("FLIXIFY_MAC_RELEASE_PROOF=" + report)
+          with open(env["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("Gatekeeper accepted the pinned build 8 as Notarized Developer ID on macOS " + proof["runnerOSVersion"] + ".\n\n")
+              out.write("Apple Silicon and Intel signatures, notarization ticket, reviewed signing certificate and source-export manifest matched in both copies.\n\n")
+              out.write("ZIP SHA-256: `" + proof["sha256"] + "`\n")
+          PY
+
+      - name: Save the verified release proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-release-proof-build8
+          path: ${{ runner.temp }}/zip-release-proof.json
+          if-no-files-found: error
+
+  public-download:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions: {}
+    steps:
+      - name: Download the public release anonymously and compare the bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="$PUBLIC_URL"
+          destination="$RUNNER_TEMP/public-build8.zip"
+          for attempt in $(seq 1 90); do
+            status=$(curl -q --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --header 'Authorization:' --header 'Cookie:' --header 'Cache-Control: no-cache' \
+              --connect-timeout 10 --max-time 90 --retry 2 --retry-delay 2 \
+              --output "$destination" --write-out '%{http_code}' "$url")
+            case "$status" in
+              200) break ;;
+              404)
+                if [[ "$attempt" == 90 ]]; then echo 'The public release is still unavailable after 90 requests.' >&2; exit 1; fi
+                echo "Waiting for publication (HTTP 404 on request $attempt)."
+                sleep 20 ;;
+              *) echo "Anonymous download returned HTTP $status." >&2; exit 1 ;;
+            esac
+          done
+          [[ "$(stat -c %s "$destination")" == "$EXPECTED_BYTES" ]]
+          printf '%s  %s\n' "$EXPECTED_SHA" "$destination" | sha256sum --check
+          printf 'Anonymous HTTP 200 download verified: %s, %s bytes, SHA-256 %s.\n' "$url" "$EXPECTED_BYTES" "$EXPECTED_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
