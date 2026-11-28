@@ -1,0 +1,35 @@
+name: Verify Flixify macOS build 19
+on:
+  push:
+    branches: [release/verify-macos-1.1.0-build19]
+permissions: {}
+jobs:
+  gatekeeper:
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Verify signed distribution archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft or .tag_name=="macos-v1.1.0-build19") | .assets[] | select(.name=="Flixify-Pro-1.1.0-build19-macos-universal.zip" and .size==42794926 and .state=="uploaded") | .id] | max')
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > release.zip
+          echo '087579bc418544d7d867166b02fbb3d3fda3d5ce853c42482235ca3161ab0c06  release.zip' | shasum -a 256 -c -
+          ditto -x -k release.zip extracted
+          app="$RUNNER_TEMP/extracted/Flixify Pro.app"
+          info="$app/Contents/Info.plist"
+          [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == 'vip.flixify.mac' ]]
+          [[ "$(plutil -extract CFBundleVersion raw "$info")" == '19' ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == '1.1.0' ]]
+          lipo "$app/Contents/MacOS/FlixifyMac" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --all-architectures "$app"
+          codesign --verify --strict --all-architectures -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "26C2HV4V94"' "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app" 2>&1 | tee assessment.txt
+          grep -F 'source=Notarized Developer ID' assessment.txt
