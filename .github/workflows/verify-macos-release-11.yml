@@ -1,0 +1,32 @@
+name: Verify macOS build 11
+on:
+  push:
+    branches: ['release/verify-macos-1.1.0-build11']
+permissions: {}
+jobs:
+  gatekeeper:
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Verify release ZIP, signatures and stapled ticket
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name=="macos-v1.1.0-build11") | .assets[] | select(.name=="Flixify-Pro-1.1.0-build11-macos-universal.zip" and .size==42315475) | .id' | head -1)
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > release.zip
+          echo 'c4f4b522a4594a76151ba42dc3e72bf874aa4039fc6fa2197e1da1fa480974e1  release.zip' | shasum -a 256 -c -
+          ditto -x -k release.zip extracted
+          app="$RUNNER_TEMP/extracted/Flixify Pro.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist" | grep -x 11
+          codesign --verify --deep --strict --all-architectures "$app"
+          codesign --verify --strict --all-architectures -R='anchor apple generic and certificate leaf[subject.OU] = "26C2HV4V94" and certificate leaf = H"2D33744D796A285797040B9E13EC8ACBD8D4762F"' "$app"
+          lipo "$app/Contents/MacOS/FlixifyMac" -verify_arch x86_64 arm64
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app" 2>&1 | tee gatekeeper.txt
+          grep -F 'source=Notarized Developer ID' gatekeeper.txt
