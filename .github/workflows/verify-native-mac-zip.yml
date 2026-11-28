@@ -1,0 +1,94 @@
+name: Verify signed macOS ZIP
+
+on:
+  push:
+    branches:
+      - release/verify-macos-1.1.0-build7
+    paths:
+      - .github/workflows/verify-native-mac-zip.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      EXPECTED_BYTES: '42239678'
+      EXPECTED_SHA: 'e357282660de13209b9dba50faa7ce16364219eb3aea95b798abda6482d305f0'
+      EXPECTED_TEAM: '26C2HV4V94'
+      VERSION: '1.1.0'
+      BUILD: '7'
+    steps:
+      - name: Retrieve exact asset from the draft in this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_BYTES" =~ ^[1-9][0-9]*$ ]]
+          (( EXPECTED_BYTES <= 536870912 ))
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ && "$EXPECTED_TEAM" =~ ^[A-Z0-9]{10}$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          asset="Flixify-Pro-${VERSION}-build${BUILD}-macos-universal.zip"
+          ASSET_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er --arg name "$asset" --argjson size "$EXPECTED_BYTES" '
+              [.[] | select(.draft == true or .tag_name == "macos-v1.1.0-build7")
+                | .assets[] | select(.name == $name and .state == "uploaded" and .size == $size) | .id]
+              | if length == 1 then .[0] else error("Expected exactly one matching candidate") end')
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" > "$RUNNER_TEMP/candidate.zip"
+          cd "$RUNNER_TEMP"
+          [[ "$(stat -f %z candidate.zip)" == "$EXPECTED_BYTES" ]]
+          printf '%s  candidate.zip\n' "$EXPECTED_SHA" | shasum -a 256 --check
+
+      - name: Verify the extracted application on a fresh Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          from pathlib import PurePosixPath
+          from zipfile import ZipFile
+          with ZipFile("candidate.zip") as archive:
+              entries = archive.infolist()
+              if not entries or sum(entry.file_size for entry in entries) > 1024**3:
+                  raise SystemExit("Unexpected ZIP payload size")
+              for entry in entries:
+                  path = PurePosixPath(entry.filename)
+                  if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] not in {"Flixify Pro.app", "__MACOSX"}:
+                      raise SystemExit("Unexpected ZIP payload path")
+          PY
+          mkdir -p validated
+          ditto -x -k candidate.zip validated
+          app="$RUNNER_TEMP/validated/Flixify Pro.app"
+          plist="$app/Contents/Info.plist"
+          [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == vip.flixify.mac ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$VERSION" ]]
+          [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$BUILD" ]]
+          [[ "$(plutil -extract FlixifyBuildConfiguration raw "$plist")" == release ]]
+          executable=$(plutil -extract CFBundleExecutable raw "$plist")
+          [[ "$executable" == FlixifyMac ]]
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+          requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$EXPECTED_TEAM\""
+          codesign --verify --deep --strict --all-architectures "$app"
+          codesign --verify --strict --all-architectures -R="$requirement" "$app"
+          checked=0
+          while IFS= read -r -d '' binary; do
+            description=$(file -b "$binary")
+            if [[ "$description" == *Mach-O* ]]; then
+              lipo "$binary" -verify_arch arm64 x86_64
+              codesign --verify --strict --all-architectures -R="$requirement" "$binary"
+              checked=$((checked + 1))
+            fi
+          done < <(find "$app" -type f -print0)
+          (( checked > 0 ))
+          xcrun stapler validate "$app"
+          /usr/sbin/spctl --assess --type execute --verbose=4 "$app" > "$RUNNER_TEMP/assessment.txt" 2>&1
+          grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/assessment.txt"
+          {
+            printf 'Flixify Pro %s (%s) verified on %s.\n\n' "$VERSION" "$BUILD" "$(sw_vers -productVersion)"
+            printf 'Universal arm64 + x86_64 Mach-O files verified with approved Developer ID team: %s\n\n' "$checked"
+            printf 'Apple notarization ticket validated. Gatekeeper result: Notarized Developer ID.\n\n'
+            printf 'ZIP bytes: %s; SHA-256: `%s`\n' "$EXPECTED_BYTES" "$EXPECTED_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
