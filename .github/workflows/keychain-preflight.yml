@@ -1,0 +1,120 @@
+name: Keychain preflight for macOS 1.1.0 (9)
+on:
+  push:
+    branches: ['release/verify-macos-1.1.0-build9']
+    paths: [.github/workflows/keychain-preflight.yml]
+permissions: {}
+env:
+  EXPECTED_VERSION: '1.1.0'
+  EXPECTED_BUILD: '9'
+  PROBE_SHA: '03a1ed8f0071211918a1b7bfe112d384f7295b94e81a1fca41dc83e5da89ce0d'
+  PROBE_BYTES: '20480'
+  PROBE_FILENAME: 'Flixify-Pro-1.1.0-build9-keychain-inputs.tar'
+jobs:
+  keychain-preflight:
+    runs-on: macos-15
+    timeout-minutes: 10
+    # GitHub requires push access to list drafts. Only the GET step receives the token.
+    permissions:
+      contents: write
+    outputs:
+      result: ${{ steps.probe.outputs.result }}
+      source_sha256: ${{ steps.sources.outputs.sha256 }}
+      source_bytes: ${{ steps.sources.outputs.bytes }}
+    steps:
+      - name: Retrieve the pinned Keychain probe sources from the draft
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROBE_BYTES" =~ ^[1-9][0-9]*$ && "$PROBE_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          [[ "$PROBE_FILENAME" == "Flixify-Pro-$EXPECTED_VERSION-build$EXPECTED_BUILD-keychain-inputs.tar" ]] || exit 1
+          cd "$RUNNER_TEMP"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > probe-releases.json
+          jq -r --arg n "$PROBE_FILENAME" --argjson b "$PROBE_BYTES" --arg s "sha256:$PROBE_SHA" '
+            [.[][] | select(.draft) | .assets[] |
+              select(.name == $n and .state == "uploaded" and .size == $b and (.digest == null or .digest == $s)) |
+              .id] | sort | reverse | .[]
+          ' probe-releases.json > probe-asset-ids.txt
+          while IFS= read -r asset; do
+            if gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > probe-input.part; then
+              bytes=$(stat -f %z probe-input.part)
+              digest=$(shasum -a 256 probe-input.part | awk '{print $1}')
+              if [[ "$bytes" == "$PROBE_BYTES" && "$digest" == "$PROBE_SHA" ]]; then
+                mv probe-input.part "$PROBE_FILENAME"
+                printf 'sha256=%s\nbytes=%s\n' "$digest" "$bytes" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          done < probe-asset-ids.txt
+          echo 'No draft probe source archive matched the pinned filename, size and SHA-256.' >&2
+          exit 1
+
+      - name: Extract the Swift sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import os, shutil, tarfile
+          from pathlib import Path
+
+          required = {"KeychainStore.swift", "KeychainNoPromptProbe.swift"}
+          archive = Path(os.environ["PROBE_FILENAME"])
+          directory = Path("keychain-inputs")
+          directory.mkdir(mode=0o700)
+          seen = set()
+          with tarfile.open(archive, "r:") as tar:
+              for member in tar:
+                  if (member.type not in {tarfile.REGTYPE, tarfile.AREGTYPE} or member.linkname or member.sparse or
+                      member.name not in required or member.name in seen or not 0 < member.size <= archive.stat().st_size):
+                      raise SystemExit("Unexpected probe archive entry")
+                  seen.add(member.name)
+                  with tar.extractfile(member) as source, (directory / member.name).open("xb") as target:
+                      shutil.copyfileobj(source, target)
+          if seen != required:
+              raise SystemExit("Missing required Keychain probe source")
+          PY
+
+      - name: Compile and run the locked Keychain probe
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 1
+          cd "$RUNNER_TEMP/keychain-inputs"
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-$RUNNER_TEMP}" RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" /bin/bash -eu -o pipefail <<'PROBE_RUN'
+          dir=$(mktemp -d "$RUNNER_TEMP/keychain-preflight.XXXXXX")
+          trap 'rm -rf "$dir"' EXIT
+          swiftc -suppress-warnings KeychainStore.swift KeychainNoPromptProbe.swift -o "$dir/reader"
+          cp "$dir/reader" "$dir/writer"
+          codesign --force --sign - --identifier vip.flixify.ci.legacy.owner "$dir/writer"
+          codesign --force --sign - --identifier vip.flixify.ci.updated.client "$dir/reader"
+          python3 - "$dir" <<'WATCHDOG'
+          import re, subprocess, sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          fixture = directory / "fixture.keychain-db"
+          for executable, action in (("writer", "seed"), ("reader", "verify")):
+              try:
+                  completed = subprocess.run([directory / executable, action, fixture], timeout=30, stdout=subprocess.PIPE, text=True)
+              except subprocess.TimeoutExpired as error:
+                  if error.stdout:
+                      sys.stdout.buffer.write(error.stdout)
+                  raise SystemExit(f"Keychain {action} exceeded its 30-second watchdog")
+              print(completed.stdout, end="", flush=True)
+              if completed.returncode != 0:
+                  raise SystemExit(f"Keychain {action} exited {completed.returncode}")
+              if action == "verify":
+                  label = "Passed different-signer ACL, unlocked CRUD, locked read/write/logout, stable installation and restart in "
+                  if not any(re.fullmatch(re.escape(label) + r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?s", line)
+                             for line in completed.stdout.splitlines()):
+                      raise SystemExit("Keychain verify did not emit its completed-checks result")
+          WATCHDOG
+          PROBE_RUN
+          echo 'result=passed' >> "$GITHUB_OUTPUT"
+
