@@ -1,0 +1,16 @@
+{
+  "name": "flixify-tv-expo",
+  "private": true,
+  "version": "2.0.0",
+  "main": "index.js",
+  "scripts": {"android": "expo run:android", "test": "node --test src/catalog.test.mjs"},
+  "dependencies": {
+    "expo": "56.0.21",
+    "expo-crypto": "~56.0.5",
+    "expo-secure-store": "~56.0.4",
+    "expo-video": "~56.1.4",
+    "react": "19.2.3",
+    "react-native": "npm:react-native-tvos@0.85.3-3"
+  },
+  "expo": {"install": {"exclude": ["react-native"]}}
+}
