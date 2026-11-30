@@ -1,0 +1,94 @@
+name: Flixify Android TV Expo 2.0.4 release checks
+on:
+  push:
+    branches: [codex/android-tv-expo-2]
+    paths: ['.github/workflows/expo-tv-20005-build.yml', '.github/workflows/expo-tv-20005-source.tar.gz']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and check the Android TV release
+        run: |
+          echo '22cb3fd5f418b4956e500ca70239919c079304d6befefef120e411ff6ecc432e  .github/workflows/expo-tv-20005-source.tar.gz' | sha256sum -c
+          tar -xzf .github/workflows/expo-tv-20005-source.tar.gz
+          cd clients/expo-tv
+          npm ci --workspaces=false
+          npm test
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flixify-tv-2.0.4-20005-arm
+          path: clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - name: Prepare the ARM launch checks
+        run: |
+          curl -fLsS --retry 2 https://flixify.vip/downloads/flixify-expo-tv-2.0.3-20004.apk -o "$RUNNER_TEMP/flixify-20004.apk"
+          echo "3d5b8f4dfd1935ecd8e86a937c545d5ab7de5d5b997b564dfe9d1b8f9ec17774  $RUNNER_TEMP/flixify-20004.apk" | sha256sum -c
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/platform-tools/adb" start-server
+          cat > "$RUNNER_TEMP/flixify-startup-check.sh" <<'SCRIPT'
+          set -euo pipefail
+          package=vip.flixify.tv.expo.preview
+          crash_logs() {
+            timeout -k 3 10 adb logcat -b crash -d | tail -120 || true
+            timeout -k 3 10 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -120 || true
+          }
+          trap 'if [ "$?" -ne 0 ]; then crash_logs; fi' EXIT
+          launch() {
+            local intent component
+            intent=android.intent.category.$1
+            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c "$intent" -p "$package" | tr -d '\r' | tail -1)
+            [[ "$component" == "$package/"*MainActivity ]] || return 1
+            adb shell am force-stop "$package"
+            adb shell rm -f /sdcard/flixify-window.xml
+            timeout -k 5 30 adb shell am start -W -n "$component" -a android.intent.action.MAIN -c "$intent" | grep -F 'Status: ok' || return 1
+            timeout -k 5 35 bash -c 'until adb shell uiautomator dump /sdcard/flixify-window.xml >/dev/null && adb shell cat /sdcard/flixify-window.xml | grep -q "Kumandayla giriş yap"; do sleep 2; done' || return 1
+            adb shell pidof "$package" >/dev/null
+          }
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install --abi arm64-v8a "$RUNNER_TEMP/flixify-20004.apk"
+          adb logcat -c
+          if launch LAUNCHER; then
+            echo 'PREVIOUS_BUILD_REACHED_LOGIN arm64-v8a'
+          else
+            echo 'PREVIOUS_BUILD_STARTUP_FAILED arm64-v8a'
+            crash_logs
+          fi
+          adb uninstall "$package"
+          apk=clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          for abi in armeabi-v7a arm64-v8a; do
+            adb install --abi "$abi" "$apk"
+            adb shell dumpsys package "$package" | grep -F "primaryCpuAbi=$abi"
+            adb logcat -c
+            launch LAUNCHER
+            launch LEANBACK_LAUNCHER
+            echo "FLIXIFY_20005_LOGIN_READY $abi"
+            if [ "$abi" = armeabi-v7a ]; then adb uninstall "$package"; fi
+          done
+          bash .github/tests/expo-tv/http-smoke.sh
+          SCRIPT
+      - name: Compare startup and exercise playback with ARM libraries
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 180
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash "$RUNNER_TEMP/flixify-startup-check.sh"
