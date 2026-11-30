@@ -1,0 +1,50 @@
+name: Check startup of the published ARM APK
+on:
+  push:
+    branches: [codex/android-tv-expo-2]
+    paths: ['.github/workflows/expo-tv-published-arm-startup.yml']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    env:
+      TEST_ABI: ${{ matrix.abi }}
+    steps:
+      - name: Download and verify the signed APK
+        run: |
+          curl -fLsS --retry 2 https://flixify.vip/downloads/flixify-expo-tv-2.0.3-20004.apk -o "$RUNNER_TEMP/flixify.apk"
+          printf '%s  %s\n' 3d5b8f4dfd1935ecd8e86a937c545d5ab7de5d5b997b564dfe9d1b8f9ec17774 "$RUNNER_TEMP/flixify.apk" | sha256sum -c -
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/platform-tools/adb" start-server
+          cat > "$RUNNER_TEMP/flixify-start.sh" <<'SCRIPT'
+          set -euo pipefail
+          trap 'if [ "$?" -ne 0 ]; then timeout -k 3 10 adb logcat -b crash -d | tail -100 || true; timeout -k 3 10 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E | tail -100 || true; fi' EXIT
+          package=vip.flixify.tv.expo.preview
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getconf PAGESIZE
+          adb install --abi "$TEST_ABI" "$RUNNER_TEMP/flixify.apk"
+          adb shell dumpsys package "$package" | grep -F "primaryCpuAbi=$TEST_ABI"
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb logcat -c
+          adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package" | grep -F MainActivity
+          timeout -k 5 30 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package"
+          timeout -k 5 45 bash -c 'until adb shell uiautomator dump /sdcard/flixify-window.xml >/dev/null && adb shell cat /sdcard/flixify-window.xml | grep -q "Kumandayla giriş yap"; do sleep 2; done'
+          adb shell pidof "$package"
+          echo "FLIXIFY_LOGIN_SCREEN_READY $TEST_ABI"
+          SCRIPT
+      - name: Launch the released Android APK with the selected ARM ABI
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 160
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash "$RUNNER_TEMP/flixify-start.sh"
