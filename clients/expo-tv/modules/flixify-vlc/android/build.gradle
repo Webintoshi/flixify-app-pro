@@ -1,0 +1,12 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'vip.flixify.player'
+version = '1.0.0'
+android {
+  namespace 'vip.flixify.player'
+}
+dependencies {
+  implementation 'org.videolan.android:libvlc-all:3.7.5'
+}

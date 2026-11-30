@@ -80,7 +80,7 @@ export default function Browse({source,logout,recheck}){
     return false;
   }
   useEffect(()=>{const sub=BackHandler.addEventListener('hardwareBackPress',back);return ()=>sub.remove();},[detail,playing,tab]);
-  function start(i){try{beginPlayback();play({uri:media(source,i),title:i.title});}catch(e){note(e.message);}}
+  function start(i){try{beginPlayback();play({uri:media(source,i),title:i.title,live:i.kind==='live'});}catch(e){note(e.message);}}
   const rows=tab==='search'?search:data.rows||[];
   const hero=data.rows?.[0];
   return <View style={{flex:1}}>
