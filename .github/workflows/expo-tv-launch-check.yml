@@ -48,7 +48,18 @@ jobs:
           done
           if ! test -x "$ANDROID_HOME/emulator/emulator"; then sdkmanager emulator; fi
           sdkmanager --list_installed | grep -F "$sdk_image"
-          echo no | avdmanager create avd --force -n flixify -k "$sdk_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/flixify-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd_path="$ANDROID_AVD_HOME/flixify.avd"
+          printf 'no\n' | avdmanager create avd --force -n flixify -k "$sdk_image" --path "$avd_path"
+          test -s "$avd_path/config.ini"
+          if ! test -s "$ANDROID_AVD_HOME/flixify.ini"; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$avd_path" > "$ANDROID_AVD_HOME/flixify.ini"
+          fi
+          printf 'ANDROID_USER_HOME=%s\nANDROID_EMULATOR_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_EMULATOR_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx flixify
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -accel-check
@@ -58,9 +69,17 @@ jobs:
           log="$RUNNER_TEMP/flixify-tv-emulator.log"
           "$ANDROID_HOME/emulator/emulator" -avd flixify -accel on -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -memory 2048 >"$log" 2>&1 &
           emulator_pid=$!
-          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -80 "$log"; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              tail -60 "$log"
+              adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -110 || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           timeout 180 adb wait-for-device
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -qx 1; do sleep 2; done'
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | tr -d '\r' | grep -qx 1; do sleep 2; done'
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb install clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
