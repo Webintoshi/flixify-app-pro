@@ -1,0 +1,122 @@
+name: Android TV Expo 2.0.3 test build
+on:
+  push:
+    branches: [codex/android-tv-expo-2, codex/android-tv-expo-build-20004]
+    paths: ['.github/workflows/expo-tv-20004-build.yml', '.github/workflows/expo-tv-20004-source.tar.gz']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/expo-tv
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Android TV build sources
+        run: |
+          echo 'c074c5ea8d8a96df676621dd58432ca078287f5febf6add0a53e1ff6a42b0d08  .github/workflows/expo-tv-20004-source.tar.gz' | sha256sum -c
+          tar -xzf .github/workflows/expo-tv-20004-source.tar.gz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --workspaces=false
+      - run: npm test
+      - run: |
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+      - run: cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --max-workers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flixify-expo-tv-preview
+          path: clients/expo-tv/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+  launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Android TV build sources
+        run: |
+          echo 'c074c5ea8d8a96df676621dd58432ca078287f5febf6add0a53e1ff6a42b0d08  .github/workflows/expo-tv-20004-source.tar.gz' | sha256sum -c
+          tar -xzf .github/workflows/expo-tv-20004-source.tar.gz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the TV client for the emulator ABI
+        working-directory: clients/expo-tv
+        run: |
+          npm ci --workspaces=false
+          npm test
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Install the Android TV system image
+        run: |
+          sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          test -x "$sdkmanager_bin"
+          export PATH="$(dirname "$sdkmanager_bin"):$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdk_image='system-images;android-36;android-tv;x86_64'
+          for try in 1 2 3; do
+            if sdkmanager "$sdk_image"; then break; fi
+            if [ "$try" = 3 ]; then exit 1; fi
+            sleep 5
+          done
+          if ! test -x "$ANDROID_HOME/emulator/emulator"; then sdkmanager emulator; fi
+          sdkmanager --list_installed | grep -F "$sdk_image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/flixify-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd_path="$ANDROID_AVD_HOME/flixify.avd"
+          printf 'no\n' | avdmanager create avd --force -n flixify -k "$sdk_image" --path "$avd_path"
+          test -s "$avd_path/config.ini"
+          if ! test -s "$ANDROID_AVD_HOME/flixify.ini"; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$avd_path" > "$ANDROID_AVD_HOME/flixify.ini"
+          fi
+          printf 'ANDROID_USER_HOME=%s\nANDROID_EMULATOR_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_EMULATOR_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx flixify
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Check installer launch, TV launch, and a local HTTP video
+        run: |
+          set -eu
+          log="$RUNNER_TEMP/flixify-tv-emulator.log"
+          "$ANDROID_HOME/emulator/emulator" -avd flixify -accel on -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -memory 2048 >"$log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              tail -60 "$log"
+              adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -110 || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          timeout 180 adb wait-for-device
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q "^1"; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          package=vip.flixify.tv.expo.preview
+          for category in LAUNCHER LEANBACK_LAUNCHER; do
+            intent=android.intent.category.$category
+            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F MainActivity
+            adb shell am force-stop "$package"
+            adb shell rm -f /sdcard/flixify-window.xml
+            adb shell am start -W -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F 'Status: ok'
+            timeout 55 bash -c 'until adb shell uiautomator dump /sdcard/flixify-window.xml >/dev/null 2>&1 && adb shell cat /sdcard/flixify-window.xml | grep -q "Kumandayla giriş yap"; do sleep 2; done'
+          done
+          bash .github/tests/expo-tv/http-smoke.sh
