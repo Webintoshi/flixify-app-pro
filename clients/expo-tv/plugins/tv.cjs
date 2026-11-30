@@ -13,7 +13,10 @@ module.exports = function tv(config) {
     Object.assign(app.$, {'android:banner': '@drawable/tv_banner', 'android:networkSecurityConfig': '@xml/flixify_network'});
     const main = app.activity.find(a => a.$['android:name'].endsWith('MainActivity'));
     const launcher = main['intent-filter'].find(f => f.action?.some(a => a.$['android:name'] === 'android.intent.action.MAIN'));
-    launcher.category = [{$: {'android:name': 'android.intent.category.LEANBACK_LAUNCHER'}}];
+    const tvCategory = 'android.intent.category.LEANBACK_LAUNCHER';
+    if (!launcher.category.some(category => category.$['android:name'] === tvCategory)) {
+      launcher.category.push({$: {'android:name': tvCategory}});
+    }
     return config;
   });
   return withDangerousMod(config, ['android', async config => {

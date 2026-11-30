@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Flixify TV Test", "slug": "flixify-expo-tv", "version": "2.0.0",
+    "name": "Flixify TV Test", "slug": "flixify-expo-tv", "version": "2.0.1",
     "platforms": ["android"], "orientation": "landscape", "userInterfaceStyle": "dark",
     "icon": "./assets/app_icon.png",
-    "android": {"package": "vip.flixify.tv.expo.preview", "versionCode": 20001, "allowBackup": false},
+    "android": {"package": "vip.flixify.tv.expo.preview", "versionCode": 20002, "allowBackup": false},
     "plugins": ["expo-secure-store", "./plugins/tv.cjs"]
   }
 }
