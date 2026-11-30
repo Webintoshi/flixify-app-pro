@@ -1,62 +1,72 @@
-name: Check installer and TV launch from preview APK
+name: Android TV launch and HTTP playback smoke test
 on:
   push:
     branches: [codex/android-tv-expo-2]
-    paths: ['clients/expo-tv/**', '.github/workflows/expo-tv-launch-check.yml']
+    paths:
+      - 'clients/expo-tv/**'
+      - '.github/workflows/expo-tv-launch-check.yml'
+      - '.github/tests/expo-tv/**'
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
+concurrency:
+  group: expo-tv-launch-check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   launch:
-    runs-on: ubuntu-latest
-    timeout-minutes: 22
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Retrieve preview from the most recent build on this branch
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the TV client for the emulator ABI
+        working-directory: clients/expo-tv
+        run: |
+          npm ci --workspaces=false
+          npm test
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Install the Android TV system image
+        run: |
+          sdk_image='system-images;android-36;android-tv;x86_64'
+          for try in 1 2 3; do
+            if sdkmanager "$sdk_image"; then break; fi
+            if [ "$try" = 3 ]; then exit 1; fi
+            sleep 5
+          done
+          if ! test -x "$ANDROID_HOME/emulator/emulator"; then sdkmanager emulator; fi
+          sdkmanager --list_installed | grep -F "$sdk_image"
+          echo no | avdmanager create avd --force -n flixify -k "$sdk_image"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Check installer launch, TV launch, and a local HTTP video
         run: |
           set -eu
-          for attempt in $(seq 1 10); do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow expo-tv-preview.yml --branch "$GITHUB_REF_NAME" -L 1 --json databaseId --jq '.[0].databaseId // empty')
-            if test -n "$run"; then break; fi
-            sleep 3
+          log="$RUNNER_TEMP/flixify-tv-emulator.log"
+          "$ANDROID_HOME/emulator/emulator" -avd flixify -accel on -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -memory 2048 >"$log" 2>&1 &
+          emulator_pid=$!
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -80 "$log"; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -qx 1; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          package=vip.flixify.tv.expo.preview
+          for category in LAUNCHER LEANBACK_LAUNCHER; do
+            intent=android.intent.category.$category
+            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F MainActivity
+            adb shell am force-stop "$package"
+            adb shell rm -f /sdcard/flixify-window.xml
+            adb shell am start -W -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F 'Status: ok'
+            timeout 55 bash -c 'until adb shell uiautomator dump /sdcard/flixify-window.xml >/dev/null 2>&1 && adb shell cat /sdcard/flixify-window.xml | grep -q "Kumandayla giriş yap"; do sleep 2; done'
           done
-          test -n "$run"
-          gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 20
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n flixify-expo-tv-preview -D "$RUNNER_TEMP/preview"
-      - name: Enable KVM for the Android emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Exercise both launch categories and check for the login screen
-        run: |
-            set -eu
-            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-            for try in 1 2 3; do
-              sdkmanager 'system-images;android-30;google_apis;x86_64' && break
-              sleep 5
-            done
-            if ! test -x "$ANDROID_HOME/emulator/emulator"; then sdkmanager 'emulator'; fi
-            echo no | avdmanager create avd --force -n flixify -k 'system-images;android-30;google_apis;x86_64'
-            emulator -avd flixify -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
-            timeout 120 adb wait-for-device
-            for i in $(seq 1 120); do
-              if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
-              sleep 2
-            done
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            adb install "$RUNNER_TEMP/preview/app-release.apk"
-            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p vip.flixify.tv.expo.preview | grep -F MainActivity
-            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p vip.flixify.tv.expo.preview | grep -F MainActivity
-            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p vip.flixify.tv.expo.preview | grep -F 'Status: ok'
-            for i in $(seq 1 20); do adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 && adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap' && break; sleep 2; done
-            adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap'
-            adb shell am force-stop vip.flixify.tv.expo.preview
-            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p vip.flixify.tv.expo.preview | grep -F 'Status: ok'
-            for i in $(seq 1 20); do adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 && adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap' && break; sleep 2; done
-            adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap'
-            bash .github/tests/expo-tv/http-smoke.sh
+          bash .github/tests/expo-tv/http-smoke.sh
