@@ -13,6 +13,7 @@ import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
 class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  override val shouldUseAndroidLayout = true
   val onPlaybackState by EventDispatcher<Map<String, String>>()
   val onFirstFrame by EventDispatcher<Unit>()
   private val surface = VLCVideoLayout(context)

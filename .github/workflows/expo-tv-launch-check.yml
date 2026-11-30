@@ -17,7 +17,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow expo-tv-preview.yml --branch "$GITHUB_REF_NAME" -L 1 --json databaseId --jq '.[0].databaseId')
+          for attempt in $(seq 1 10); do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow expo-tv-preview.yml --commit "$GITHUB_SHA" -L 1 --json databaseId --jq '.[0].databaseId // empty')
+            if test -n "$run"; then break; fi
+            sleep 3
+          done
+          test -n "$run"
           gh run watch "$run" -R "$GITHUB_REPOSITORY" --exit-status --interval 20
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n flixify-expo-tv-preview -D "$RUNNER_TEMP/preview"
       - name: Enable KVM for the Android emulator
@@ -26,14 +31,23 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Exercise both launch categories and check for the login screen
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
+        run: |
+            set -eu
+            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+            for try in 1 2 3; do
+              sdkmanager 'system-images;android-30;google_apis;x86_64' && break
+              sleep 5
+            done
+            if ! test -x "$ANDROID_HOME/emulator/emulator"; then sdkmanager 'emulator'; fi
+            echo no | avdmanager create avd --force -n flixify -k 'system-images;android-30;google_apis;x86_64'
+            emulator -avd flixify -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+            timeout 120 adb wait-for-device
+            for i in $(seq 1 120); do
+              if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+              sleep 2
+            done
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
             adb install "$RUNNER_TEMP/preview/app-release.apk"
             adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p vip.flixify.tv.expo.preview | grep -F MainActivity
             adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p vip.flixify.tv.expo.preview | grep -F MainActivity
