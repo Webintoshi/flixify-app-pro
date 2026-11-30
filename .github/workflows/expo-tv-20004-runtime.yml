@@ -1,0 +1,58 @@
+name: Android TV Expo 2.0.3 runtime checks
+on:
+  push:
+    branches: [codex/android-tv-expo-2]
+    paths: ['.github/workflows/expo-tv-20004-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the x86-64 copy of the release sources
+        run: |
+          echo 'c074c5ea8d8a96df676621dd58432ca078287f5febf6add0a53e1ff6a42b0d08  .github/workflows/expo-tv-20004-source.tar.gz' | sha256sum -c
+          tar -xzf .github/workflows/expo-tv-20004-source.tar.gz
+          cd clients/expo-tv
+          npm ci --workspaces=false
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Enable KVM and prepare the runtime checks
+        run: |
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/platform-tools/adb" start-server
+          cat > "$RUNNER_TEMP/flixify-runtime.sh" <<'SCRIPT'
+          set -euo pipefail
+          trap 'if [ "$?" -ne 0 ]; then timeout -k 3 10 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -100 || true; fi' EXIT
+          adb install clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          package=vip.flixify.tv.expo.preview
+          for category in LAUNCHER LEANBACK_LAUNCHER; do
+            intent=android.intent.category.$category
+            adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F MainActivity
+            adb shell am force-stop "$package"
+            timeout -k 5 35 adb shell am start -W -a android.intent.action.MAIN -c "$intent" -p "$package" | grep -F 'Status: ok'
+            timeout -k 5 40 bash -c 'until adb shell uiautomator dump /sdcard/flixify-window.xml >/dev/null && adb shell cat /sdcard/flixify-window.xml | grep -q "Kumandayla giriş yap"; do sleep 2; done'
+            echo "TV_LOGIN_READY $category"
+          done
+          bash .github/tests/expo-tv/http-smoke.sh
+          SCRIPT
+      - name: Check TV launch and HTTP playback
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86_64
+          emulator-boot-timeout: 180
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash "$RUNNER_TEMP/flixify-runtime.sh"
