@@ -12,13 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
+      - uses: actions/checkout@v4
       - name: Retrieve preview from the most recent build on this branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           for attempt in $(seq 1 10); do
-            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow expo-tv-preview.yml --commit "$GITHUB_SHA" -L 1 --json databaseId --jq '.[0].databaseId // empty')
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow expo-tv-preview.yml --branch "$GITHUB_REF_NAME" -L 1 --json databaseId --jq '.[0].databaseId // empty')
             if test -n "$run"; then break; fi
             sleep 3
           done
@@ -58,3 +59,4 @@ jobs:
             adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p vip.flixify.tv.expo.preview | grep -F 'Status: ok'
             for i in $(seq 1 20); do adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 && adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap' && break; sleep 2; done
             adb shell cat /sdcard/window.xml | grep -q 'Kumandayla giriş yap'
+            bash .github/tests/expo-tv/http-smoke.sh
