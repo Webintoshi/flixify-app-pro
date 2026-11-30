@@ -6,6 +6,10 @@ group = 'vip.flixify.player'
 version = '1.0.0'
 android {
   namespace 'vip.flixify.player'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
 }
 dependencies {
   implementation 'org.videolan.android:libvlc-all:3.7.5'

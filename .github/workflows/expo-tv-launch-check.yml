@@ -2,7 +2,7 @@ name: Check installer and TV launch from preview APK
 on:
   push:
     branches: [codex/android-tv-expo-2]
-    paths: ['.github/workflows/expo-tv-launch-check.yml']
+    paths: ['clients/expo-tv/**', '.github/workflows/expo-tv-launch-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
