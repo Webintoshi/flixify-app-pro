@@ -86,13 +86,15 @@ jobs:
           cd android
           ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
       - name: Prepare the licensed sample video
+        timeout-minutes: 2
         run: |
           sudo chmod a+rw /dev/kvm
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y ffmpeg python3-pil
+          python3 -m venv "$RUNNER_TEMP/flixify-capture-python"
+          "$RUNNER_TEMP/flixify-capture-python/bin/pip" install --disable-pip-version-check --timeout 20 --retries 2 pillow==11.3.0 imageio-ffmpeg==0.6.0
+          ffmpeg_bin=$("$RUNNER_TEMP/flixify-capture-python/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
           mkdir -p capture/fixture evidence
           curl --retry 3 --fail --silent --show-error --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o "$RUNNER_TEMP/bunny.mp4"
-          ffmpeg -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 24 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
+          "$ffmpeg_bin" -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 24 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
           python3 - <<'PY'
           from pathlib import Path
           fixture = Path('.github/tests/expo-tv/http-fixture.py').read_text()
@@ -151,7 +153,22 @@ jobs:
             return 1
           }
           wait_screen 'Big Buck Bunny'
-          tap_button 'Hesabım'
+          adb shell input dpad keyevent KEYCODE_DPAD_LEFT
+          for step in {1..7}; do
+            if dump && "$RUNNER_TEMP/flixify-capture-python/bin/python" - "$RUNNER_TEMP/flixify-player.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1])
+          sys.exit(0 if any(node.get('focused') == 'true' and
+                            any('Hesabım' in (child.get('text'), child.get('content-desc')) for child in node.iter('node'))
+                            for node in root.iter('node')) else 1)
+          PY
+            then
+              adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+              break
+            fi
+            adb shell input dpad keyevent KEYCODE_DPAD_DOWN
+          done
           wait_screen 'Test paketi'
           grep -Fq 'Paket bilgisini yenile' "$RUNNER_TEMP/flixify-player.xml"
           grep -Fq '2.0.8 (20009)' "$RUNNER_TEMP/flixify-player.xml"
@@ -168,7 +185,7 @@ jobs:
               grep -Fq '10 saniye ileri sar' "$RUNNER_TEMP/flixify-player.xml" &&
               grep -Fq 'Oynatma konumu' "$RUNNER_TEMP/flixify-player.xml"; then
               adb exec-out screencap -p > "$RUNNER_TEMP/flixify-candidate.png"
-              if /usr/bin/python3 - "$RUNNER_TEMP/flixify-candidate.png" <<'PY'
+              if "$RUNNER_TEMP/flixify-capture-python/bin/python" - "$RUNNER_TEMP/flixify-candidate.png" <<'PY'
           import sys
           from PIL import Image
           image = Image.open(sys.argv[1]).convert('RGB')
@@ -208,7 +225,6 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
           script: bash capture/screenshot.sh
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: flixify-tv-20009-player-screenshot
           path: evidence/Flixify-Android-TV-20009-Oynatici.png
