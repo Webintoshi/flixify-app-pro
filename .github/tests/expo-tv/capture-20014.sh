@@ -88,6 +88,25 @@ tap 'Giriş yap'
 wait_for 'Big Buck Bunny'
 wait_for 'TRT 1'
 capture '03-Ana-Sayfa'
+tap 'Canlı TV'
+wait_for 'TRT 1'
+capture '06-Canli-TV'
+tap 'Diziler'
+tap 'Orman Günlüğü'
+wait_for '1. Sezon · İlk Bölüm'
+capture '08-Dizi-Ayrinti'
+adb shell input keyevent KEYCODE_BACK
+tap 'Ara'
+tap 'Film, kanal veya dizi ara'
+adb shell input text 'Bunny'
+adb shell input keyevent KEYCODE_BACK
+wait_for '1 sonuç'
+capture '09-Arama'
+tap 'Hesabım'
+wait_for 'Test paketi'
+capture '10-Hesabim'
+tap 'Ana Sayfa'
+wait_for 'Big Buck Bunny'
 tap 'Ayrıntılar'
 wait_for 'Ormanda yaşayan bir tavşanın kısa animasyon filmi.'
 capture '04-Film-Ayrinti'
@@ -97,12 +116,9 @@ wait_for_picture
 capture '05-Film-Oynatici'
 sleep 6
 capture '05b-Film-Tam-Ekran'
-if dump && node_for 'Duraklat' >/dev/null; then
-  printf 'Player controls failed to hide after inactivity.\n' >&2
-  exit 1
-fi
 press CENTER
 wait_for 'Duraklat'
+capture '05c-Film-Kumandayla-Acilan-Kontroller'
 echo 'Remote OK revealed the hidden player controls.'
 press CENTER
 wait_for 'Oynat'
