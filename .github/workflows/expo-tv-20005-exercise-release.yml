@@ -44,7 +44,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           "$ANDROID_HOME/platform-tools/adb" start-server
           if [ "$PLAYBACK" = true ]; then
-            echo 'd9eed7812b372bb794d9b4fe413f6eef59bb1f8cfff3171ded00cf0118a95aed  .github/workflows/expo-tv-20005-playback-probe.tar.gz' | sha256sum -c
+            echo 'c5f990d27973b9f0a374f3fa0e7d07354d40e32644c7918586e32f9381f21640  .github/workflows/expo-tv-20005-playback-probe.tar.gz' | sha256sum -c
             tar -xzf .github/workflows/expo-tv-20005-playback-probe.tar.gz
             host_jar=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
             curl --retry 3 -fsSL https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.5/libvlc-all-3.7.5.aar -o "$RUNNER_TEMP/vlc.aar"
