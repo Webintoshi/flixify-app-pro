@@ -1,0 +1,190 @@
+name: Verify Flixify TV 2.0.10 signed candidate
+on:
+  push:
+    branches: [codex/flixify-tv-20011-test]
+    paths:
+      - '.github/workflows/expo-tv-20011-candidate.yml'
+      - '.github/workflows/expo-tv-20011-source.tar.gz'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore the reviewed source snapshot
+        run: |
+          printf '%s  %s\n' 6762689464e1dd3d1e6dce0cb60af636824a739d14ef1789f283e2ded6eef5b4 .github/workflows/expo-tv-20011-source.tar.gz | sha256sum -c
+          tar -xzf .github/workflows/expo-tv-20011-source.tar.gz
+      - name: Build and sign the isolated test application
+        run: |
+          cd clients/expo-tv
+          npm ci --workspaces=false
+          npm test
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          grep -Fx expo.useLegacyPackaging=true android/gradle.properties
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --max-workers=2
+          cd "$GITHUB_WORKSPACE"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)
+          umask 077
+          export TV_TEST_STORE_PASSWORD=$(openssl rand -hex 24)
+          export TV_TEST_KEYSTORE="$RUNNER_TEMP/flixify-tv-20011.p12"
+          printf '::add-mask::%s\n' "$TV_TEST_STORE_PASSWORD"
+          keytool -genkeypair -keystore "$TV_TEST_KEYSTORE" -storetype PKCS12 -storepass:env TV_TEST_STORE_PASSWORD \
+            -alias flixify-candidate -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Flixify TV 2.0.10 Test'
+          printf 'TV_TEST_KEYSTORE=%s\nTV_TEST_STORE_PASSWORD=%s\n' "$TV_TEST_KEYSTORE" "$TV_TEST_STORE_PASSWORD" >> "$GITHUB_ENV"
+          mkdir -p delivery
+          apk=delivery/Flixify-Expo-TV-2.0.10-Test.apk
+          "$tools/apksigner" sign --ks "$TV_TEST_KEYSTORE" --ks-pass env:TV_TEST_STORE_PASSWORD --v4-signing-enabled false \
+            --out "$apk" clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/flixify-badging.txt"
+          grep -F "package: name='vip.flixify.tv.expo.test20011' versionCode='20011' versionName='2.0.10'" "$RUNNER_TEMP/flixify-badging.txt"
+          grep -F "minSdkVersion:'24'" "$RUNNER_TEMP/flixify-badging.txt"
+          grep -E '^leanback-launchable-activity:' "$RUNNER_TEMP/flixify-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/flixify-badging.txt"; then exit 1; fi
+          python3 - "$apk" <<'PY'
+          import sys
+          from zipfile import ZIP_DEFLATED, ZipFile
+          with ZipFile(sys.argv[1]) as archive:
+              for abi in ("armeabi-v7a", "arm64-v8a", "x86_64"):
+                  for library in ("libreactnative.so", "libvlc.so", "libvlcjni.so"):
+                      assert archive.getinfo(f"lib/{abi}/{library}").compress_type == ZIP_DEFLATED
+          PY
+          (cd delivery && sha256sum Flixify-Expo-TV-2.0.10-Test.apk > Flixify-Expo-TV-2.0.10-Test.apk.sha256)
+          cat delivery/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flixify-tv-signed-20011
+          path: delivery/
+          if-no-files-found: error
+      - name: Prepare a low-memory Android TV AVD
+        id: tv-image
+        run: |
+          sudo chmod a+rw /dev/kvm
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          "$sdkmanager_bin" --list > "$RUNNER_TEMP/flixify-sdk-packages.txt"
+          image=$(awk -F '|' '$1 ~ /system-images;android-[0-9]+;(android-tv|google-tv);x86_64[[:space:]]*$/ { gsub(/ /, "", $1); print $1 }' \
+            "$RUNNER_TEMP/flixify-sdk-packages.txt" | sort -t ';' -k2,2V | tail -1)
+          test -n "$image"
+          IFS=';' read -r type target variant abi <<< "$image"
+          printf 'api=%s\nvariant=%s\n' "${target#android-}" "$variant" >> "$GITHUB_OUTPUT"
+      - name: Check normal TV entry, QR, D-pad, and HTTP video in the signed package
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ steps.tv-image.outputs.api }}
+          target: ${{ steps.tv-image.outputs.variant }}
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash .github/tests/expo-tv/tv-acceptance.sh delivery/Flixify-Expo-TV-2.0.10-Test.apk 20011
+      - name: Remove the temporary signing key
+        if: always()
+        run: |
+          if [ -n "${TV_TEST_KEYSTORE:-}" ]; then rm -f -- "$TV_TEST_KEYSTORE"; fi
+  arm:
+    name: Verify signed startup on ${{ matrix.abi }}
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 30
+            abi: armeabi-v7a
+          - api: 36
+            abi: arm64-v8a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: flixify-tv-signed-20011
+          path: delivery/
+      - name: Prepare the exact current public baseline
+        run: |
+          tar -xzf .github/workflows/expo-tv-20011-source.tar.gz .github/tests/expo-tv/launch-smoke.sh
+          curl --retry 3 --fail --silent --show-error --location \
+            https://flixify.vip/downloads/flixify-expo-tv-2.0.4-20005.apk -o delivery/published-20005.apk
+          printf '%s  %s\n' 04f229a653ecb54a8e1300834fb9740088ec66ec29cdd1387b4ef53408a0dc19 delivery/published-20005.apk | sha256sum -c
+          sudo chmod a+rw /dev/kvm
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Install the public baseline and the exact candidate
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            bash .github/tests/expo-tv/launch-smoke.sh delivery/published-20005.apk 04f229a653ecb54a8e1300834fb9740088ec66ec29cdd1387b4ef53408a0dc19 vip.flixify.tv.expo.preview ${{ matrix.abi }} 20005 || printf "TV_QA_BASELINE_FAILED\n"
+            bash .github/tests/expo-tv/launch-smoke.sh delivery/Flixify-Expo-TV-2.0.10-Test.apk "$(cut -d ' ' -f1 delivery/Flixify-Expo-TV-2.0.10-Test.apk.sha256)" vip.flixify.tv.expo.test20011 ${{ matrix.abi }} 20011
+  screens:
+    name: Verify fixture login, browse, and playback controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the isolated UI fixture
+        run: |
+          tar -xzf .github/workflows/expo-tv-20011-source.tar.gz
+          cd clients/expo-tv
+          python3 ../../.github/tests/expo-tv/capture-20011.py
+          npm ci --workspaces=false
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Prepare the generated catalog and media
+        run: |
+          sudo chmod a+rw /dev/kvm
+          python3 -m venv "$RUNNER_TEMP/flixify-ui-python"
+          "$RUNNER_TEMP/flixify-ui-python/bin/pip" install 'qrcode[pil]==8.2' 'imageio-ffmpeg==0.6.0'
+          ffmpeg_bin=$("$RUNNER_TEMP/flixify-ui-python/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+          mkdir -p "$RUNNER_TEMP/flixify-ui-media"
+          cd "$RUNNER_TEMP/flixify-ui-media"
+          curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
+          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
+          "$ffmpeg_bin" -v error -ss 4 -i clip.mp4 -frames:v 1 -vf crop=320:480:180:0 poster.jpg
+          "$ffmpeg_bin" -v error -i clip.mp4 -c copy -f mpegts live.ts
+      - name: Verify the app from the TV launcher and capture the screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash .github/tests/expo-tv/capture-20011.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flixify-tv-20011-fixture-screens
+          path: evidence/
+          if-no-files-found: warn
