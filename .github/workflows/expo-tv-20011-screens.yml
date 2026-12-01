@@ -1,0 +1,63 @@
+name: Capture Flixify TV 20011 catalog and player
+on:
+  push:
+    branches: [codex/flixify-tv-20011-test]
+    paths:
+      - '.github/workflows/expo-tv-20011-screens.yml'
+      - '.github/tests/expo-tv/capture-20011.sh'
+permissions:
+  contents: read
+jobs:
+  screens:
+    name: Verify fixture login, browse, and playback controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the isolated UI fixture
+        run: |
+          tar -xzf .github/workflows/expo-tv-20011-source.tar.gz clients/expo-tv
+          cd clients/expo-tv
+          python3 ../../.github/tests/expo-tv/capture-20011.py
+          npm ci --workspaces=false
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Prepare the generated catalog and media
+        run: |
+          sudo chmod a+rw /dev/kvm
+          python3 -m venv "$RUNNER_TEMP/flixify-ui-python"
+          "$RUNNER_TEMP/flixify-ui-python/bin/pip" install 'qrcode[pil]==8.2' 'imageio-ffmpeg==0.6.0'
+          ffmpeg_bin=$("$RUNNER_TEMP/flixify-ui-python/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+          mkdir -p "$RUNNER_TEMP/flixify-ui-media"
+          cd "$RUNNER_TEMP/flixify-ui-media"
+          ln -s . fixture
+          curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
+          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
+          "$ffmpeg_bin" -v error -ss 4 -i clip.mp4 -frames:v 1 -vf crop=320:480:180:0 poster.jpg
+          "$ffmpeg_bin" -v error -i clip.mp4 -c copy -f mpegts live.ts
+      - name: Verify the app from the TV launcher and capture the screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash .github/tests/expo-tv/capture-20011.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flixify-tv-20011-fixture-screens
+          path: evidence/
+          if-no-files-found: warn
