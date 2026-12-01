@@ -59,6 +59,46 @@ Süreler 320×640 Google TV emülatöründe oynatıcıya açma çağrısından i
 
 ## Hesap, katalog ve fiziksel TV
 
-Kişisel hattın hesap eşleşmesi, erişim sınırı ve eski kaynağa dönüşün engellenmesi test verileriyle doğrulandı. Gerçek hesabın ilk kataloğu, gerçek yayınların ilk karesi ve sağlayıcı ağındaki toparlanma için yetkili bir test oturumu gerekiyor. Fiziksel Philips’in açılışı için model kodu ve TV’de görülen sürüm gerekli. macOS’taki 156 kanal sıra değeri ve gezinme sesi dosyasının SHA-256 değeri TV uygulamasındaki karşılıklarıyla eşleşiyor. [Philips model kodunu bulma](https://tv-sound-monitors.philips.com/s/article/How-to-find-the-product-number-model-number-of-a-Philips-TV-1683021681644?language=tr)
+Kullanıcı Philips’te **2.0.4 (20005)** paketinin açıldığını ve içeriklerin oynadığını doğruladı. İlk görüntünün geciktiğini, oynatıcı simgelerinin ve Hesabım sekmesinin eksik olduğunu bildirdi. Philips denemesinde ilk kare süresi, içerik türü ve TV model kodu kaydedilmedi. Üst tablolardaki açılış süreleri emülatörden alındı. [Philips model kodunu bulma](https://tv-sound-monitors.philips.com/s/article/How-to-find-the-product-number-model-number-of-a-Philips-TV-1683021681644?language=tr)
 
-İndirme sayfasında 2.0.4 (20005) Expo paketi yayında. 20008 imzalı test adayı. [İndirme sayfası](https://flixify.vip/indir#android-tv-expo) · [İmzalı aday arşivi](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46614762691/artifacts/15469817210)
+Kişisel hattın hesap eşleşmesi, erişim sınırı ve eski kaynağa dönüşün engellenmesi test verileriyle doğrulandı. macOS’taki 156 kanal sıra değeri ve gezinme sesi dosyasının SHA-256 değeri TV uygulamasındaki karşılıklarıyla eşleşiyor.
+
+## 2.0.8 (20009) adayındaki değişiklikler
+
+- Oynatma, duraklatma, on saniye geri veya ileri sarma, kanal değiştirme ve kapatma düğmeleri simgeli. Film ve bölüm ilerleme çubuğu LibVLC’nin süre ve izleme konumundan besleniyor.
+- Hesabım, oturumun ait olduğu hesabın paket durumunu, bitişini ve yayın hattı durumunu gösteriyor. Uygulama sürümü ve cihaz modeli de bu ekranda. Test bilgisi ilk kareyi ve donmadan toparlanmayı cihazda saklıyor.
+- Canlı yayında donanım kod çözücüsünü değiştirmek için video parçasının tanınması bekleniyor. Bir açma denemesi en fazla 12 saniye sürüyor. Sunucu yanıtı gecikirken altıncı saniyede bağlantının gereksiz yere kesilmesi önleniyor. [İmzalı APK ve oynatma kontrolü](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718197049) · [1080p arayüz kontrolü](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718481597)
+
+2.0.8 (20009) SHA-256 değeri `82bd2c850cbcc381cdd16ed283d648f9b7a36d99b0c7cdaa6eaf9d2b95cf8e74`. Google TV 1080p probunda QR ekranı, D-pad ile e-posta girişine geçiş ve geri dönüş, film ve bölümde duraklatma ve ilerleme çubuğuna yansıyan ileri sarma, canlı yayında toparlanma ve duraklatma testleri geçti. Gecikmeli HTTP denemesinde sunucu ilk yanıtı yedi saniye bekletti ve oynatıcı tek bağlantı isteği kullandı. [20009 oynatma kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718197049/job/142896028966)
+
+20009 imzalı APK, ARM32 ve ARM64 emülatörlerinde açıldı. TV başlatıcısından giriş ekranına tek koşuda sırasıyla 5.665 ms ve 5.921 ms ölçüldü. Aynı koşulardaki 20005 ölçümleri 4.255 ms ve 8.914 ms idi. [ARM32](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718197049/job/142904012631) · [ARM64](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718197049/job/142904012628)
+
+| 2.0.8 (20009) sentetik test | Süre |
+|---|---:|
+| Film · İlk kare | 467 ms |
+| Dizi bölümü · İlk kare | 536 ms |
+| Kanal geçişi · İlk kare | 339 ms |
+| İlk HTTP yanıtı 7 saniye geciken canlı yayın · İlk kare | 7.469 ms |
+| Verisi aralıklı iletilen ilk canlı yayın · İlk kare | 15.045 ms |
+| Kesilen canlı yayın · Görüntünün dönmesi | 9.604 ms |
+
+Hesabım sekmesinin 1080p arayüz kontrolünde test paketi ve sürüm bilgisi görüntülendi. Oynatıcı açıldığında ilk görüntü bekleme metni kaldı ve test sunucusuna video isteği gitmedi. React Native 0.85 sürümünde kaldırılan yerleşim özelliği nedeniyle video alanı boyut alamadı. `2.0.9 (20010)` oynatıcıda desteklenen dolgu stilini kullanıyor. [Hesabım ekranı kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46718481597/job/142898509208) · [Video alanı hata kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46721165830/job/142906690318) · [React Native 0.85 sürüm notu](https://reactnative.dev/blog/2026/04/07/react-native-0.85)
+
+## 2.0.9 (20010)
+
+İmzalı APK’nın SHA-256 değeri `7a066112b2cf0c8184e487cba251e8084e42deb9d5556ecf731cb68cecaa7e25`. 1080p Google TV testinde QR, kumandayla giriş ve geri dönüş geçti. Film, dizi bölümü, kanal geçişi, kesilen yayının yeniden açılması, duraklatma ve ileri sarma doğrulandı. Ekran boyutu düzeltildikten sonra Expo ekranı film için HTTP isteğini gönderdi. [İmzalı APK’nın test kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46723424522/job/142914725044)
+
+| 2.0.9 (20010) sentetik test | Süre |
+|---|---:|
+| Film · İlk kare | 680 ms |
+| Dizi bölümü · İlk kare | 472 ms |
+| Kanal geçişi · İlk kare | 628 ms |
+| İlk HTTP yanıtı 7 saniye geciken canlı yayın · İlk kare | 7.420 ms |
+| Verisi aralıklı iletilen ilk canlı yayın · İlk kare | 11.209 ms |
+| Kesilen canlı yayın · Görüntünün dönmesi | 9.613 ms |
+
+Bu süreler Google TV emülatöründen geldi. Fiziksel Philips’te ilk kare ölçümü bekliyor. Dragonfly katalog ve hesap sorgularını önbelleğe alabilir. Oynatma bağlantısını TV, sağlayıcıya doğrudan açıyor.
+
+20010, ARM32 ve ARM64 emülatörlerinde Android ve TV başlatıcısından açıldı. TV başlatıcısındaki tekil ölçümler sırasıyla 4.883 ve 9.509 ms. [ARM32 kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46723424522/job/142925329631) · [ARM64 kaydı](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46723424522/job/142925330041)
+
+2.0.9 (20010), Flixify’ın indirme sayfasında ayrı test kartında yayımlandı. Canlı siteden indirilen 92.735.309 baytın SHA-256 değeri imzalı adayla eşleşti. 2.0.4 (20005) de aynı sayfada ayrı karttan indirilebiliyor. [20010 test kartı](https://flixify.vip/indir#android-tv-expo-20010) · [Doğrudan APK](https://flixify.vip/downloads/flixify-expo-tv-2.0.9-20010.apk) · [20010 oynatıcı çekimi](https://github.com/Webintoshi/flixify-app-pro/actions/runs/46725644174)
