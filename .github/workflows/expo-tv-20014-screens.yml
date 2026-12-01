@@ -41,7 +41,7 @@ jobs:
           cd "$RUNNER_TEMP/flixify-ui-media"
           ln -s . fixture
           curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
-          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
+          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 240 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
           "$ffmpeg_bin" -v error -ss 12 -i clip.mp4 -frames:v 1 -vf crop=320:480:180:0 poster.jpg
           "$ffmpeg_bin" -v error -i clip.mp4 -c copy -f mpegts live.ts
       - name: Verify the app from the TV launcher and capture the screens
