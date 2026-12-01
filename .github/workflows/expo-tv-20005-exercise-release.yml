@@ -41,7 +41,8 @@ jobs:
         run: |
           echo 'de5ecea7b3d038695d47f546802f643fa263949eb4f62d681b30f8f512a45033  app-release.apk' | sha256sum -c
           sudo chmod a+rw /dev/kvm
-          adb start-server
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/platform-tools/adb" start-server
           if [ "$PLAYBACK" = true ]; then
             tar -xzf .github/workflows/expo-tv-20005-native-source.tar.gz .github/tests/expo-tv
             host_jar=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
