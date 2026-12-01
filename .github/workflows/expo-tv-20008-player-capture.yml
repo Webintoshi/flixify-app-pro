@@ -81,7 +81,7 @@ jobs:
           sudo apt-get -qq install -y ffmpeg python3-pil
           mkdir -p capture/fixture evidence
           curl --retry 3 --fail --silent --show-error --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o "$RUNNER_TEMP/bunny.mp4"
-          ffmpeg -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 15 -an -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
+          ffmpeg -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 24 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
           python3 - <<'PY'
           from pathlib import Path
           fixture = Path('.github/tests/expo-tv/http-fixture.py').read_text()
