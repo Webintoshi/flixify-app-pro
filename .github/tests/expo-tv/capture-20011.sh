@@ -95,6 +95,18 @@ press CENTER
 wait_for 'Oynatıcıyı kapat'
 wait_for_picture
 capture '05-Film-Oynatici'
+sleep 6
+dump
+if node_for 'Duraklat' >/dev/null; then
+  printf 'Player controls failed to hide after inactivity.\n' >&2
+  exit 1
+fi
+press CENTER
+wait_for 'Duraklat'
+press CENTER
+wait_for 'Oynat'
+press CENTER
+wait_for 'Duraklat'
 adb shell input keyevent KEYCODE_BACK
 wait_for 'Ormanda yaşayan bir tavşanın kısa animasyon filmi.'
 wait_for 'İzle' focused
