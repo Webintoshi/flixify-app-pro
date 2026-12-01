@@ -30,6 +30,8 @@ jobs:
           adb install --abi x86_64 delivery/Flixify-Expo-TV-2.0.7-Test.apk
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
+          adb shell wm size | grep -F 1920x1080
+          adb shell wm density
           adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package"
           snapshot() {
             timeout 8 adb shell uiautomator dump "$window_path" >/dev/null 2>&1 &&
@@ -123,7 +125,9 @@ jobs:
               fi
             fi
           fi
-          adb logcat -d -s ReactNativeJS:E AndroidRuntime:E | tail -70
+          adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tail -4 || true
+          adb logcat -d -s ReactNativeJS:E AndroidRuntime:E |
+            grep -E 'FATAL EXCEPTION|Process: |ReactNativeJS:|Caused by:' | tail -30 || true
           exit 1
           SH
           bash -n "$RUNNER_TEMP/flixify-dpad.sh"
@@ -133,6 +137,7 @@ jobs:
           api-level: 36
           target: google-tv
           arch: x86_64
+          profile: tv_1080p
           emulator-boot-timeout: 210
           ram-size: 2048M
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
