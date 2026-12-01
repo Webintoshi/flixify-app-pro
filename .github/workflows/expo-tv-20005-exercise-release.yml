@@ -54,12 +54,12 @@ jobs:
           import android.content.Context;
           import android.net.Uri;
           import org.videolan.libvlc.util.VLCVideoLayout;
-          public abstract class VlcPlayback {
+          public final class VlcPlayback {
             public interface Listener { void onState(String state); void onFirstFrame(); }
             public VlcPlayback(Context context, VLCVideoLayout layout, Listener listener) {}
-            public abstract void open(Uri uri, boolean live, boolean audioOnly, long expiresAt, boolean paused);
-            public abstract void setPaused(boolean paused);
-            public abstract void close();
+            public void open(Uri uri, boolean live, boolean audioOnly, long expiresAt, boolean paused) {}
+            public void setPaused(boolean paused) {}
+            public void close() {}
           }
           JAVA
             mkdir -p clients/expo-tv/modules/flixify-vlc/android/build/probe-api
