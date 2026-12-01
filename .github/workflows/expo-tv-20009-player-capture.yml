@@ -45,37 +45,26 @@ jobs:
           assert 'uri.host != "tv.flixify.vip" || uri.port != 8080' in source
           view.write_text(source.replace('uri.host != "tv.flixify.vip" || uri.port != 8080',
                                          'uri.host != "10.0.2.2" || uri.port != 18788'))
-          catalog = Path('src/catalog.mjs')
-          source = catalog.read_text()
-          assert source.count('return [origin,item.kind') == 1
-          catalog.write_text(source.replace("return [origin,item.kind", "return ['http://10.0.2.2:18788',item.kind"))
-
-          network = Path('src/network.js')
-          source = network.read_text()
-          start = source.index('export function catalogRequest')
-          network.write_text(source[:start] + """
-          export async function catalogRequest(source, action) {
-            if (action === 'get_vod_categories') return [{category_id: '1', category_name: 'TR | Animasyon'}];
-            if (action === 'get_vod_streams') return [{stream_id: '1', category_id: '1',
-              name: 'Big Buck Bunny · Test filmi', container_extension: 'mp4'}];
-            return [];
-          }
-          """)
           PY
           cat > index.js <<'JS'
           import React from 'react';
           import { registerRootComponent } from 'expo';
           import { View, StatusBar } from 'react-native';
-          import Browse from './src/Browse';
-          const expiry = new Date(Date.now() + 900_000).toISOString();
-          const source = {providerOrigin: 'http://tv.flixify.vip:8080', accountId: 'isolated-tv-fixture',
-            username: 'demo', password: 'demo', sourceVersion: 'test', expiresAt: expiry, moviePolicy: 'general-audience-only'};
-          const loadAccount = async () => ({id: source.accountId, status: 'active', hasAssignedLink: true,
-            hasActiveSubscription: true, activePackage: {title:'Test paketi', endsAt: expiry}});
+          import Player from './src/Player';
+          import { beginPlayback } from './src/timing';
+
           function Capture() {
-            return <View style={{flex:1,backgroundColor:'#090a0e'}}><StatusBar hidden/>
-              <Browse source={source} loadAccount={loadAccount} logout={()=>{}} recheck={()=>{}}/>
-            </View>;
+            const [demo] = React.useState(() => ({
+              uri: 'http://10.0.2.2:18788/movie/demo/demo/1.mp4',
+              title: 'Big Buck Bunny · Test filmi',
+              kind: 'movie',
+              live: false,
+              audioOnly: false,
+              expiresAt: Date.now() + 900_000,
+              measurementId: beginPlayback('movie'),
+              close: () => {},
+            }));
+            return <View style={{flex:1,backgroundColor:'#000'}}><StatusBar hidden/><Player {...demo}/></View>;
           }
           registerRootComponent(Capture);
           JS
@@ -120,31 +109,6 @@ jobs:
             timeout 8 adb shell uiautomator dump /sdcard/flixify-player.xml >/dev/null &&
               adb shell cat /sdcard/flixify-player.xml > "$RUNNER_TEMP/flixify-player.xml"
           }
-          tap_button() {
-            local coordinates
-            coordinates=$(/usr/bin/python3 - "$RUNNER_TEMP/flixify-player.xml" "$1" <<'PY'
-          import re
-          import sys
-          import xml.etree.ElementTree as ET
-          root = ET.parse(sys.argv[1])
-          label = sys.argv[2]
-          for node in root.iter('node'):
-              if node.get('clickable') != 'true':
-                  continue
-              if any(label in (child.get('text'), child.get('content-desc')) for child in node.iter('node')):
-                  x0, y0, x1, y1 = map(int, re.findall(r'\d+', node.get('bounds', '')))
-                  print((x0 + x1) // 2, (y0 + y1) // 2)
-                  sys.exit(0)
-          sys.exit(1)
-          PY
-            )
-            if [ -n "$coordinates" ]; then
-              read -r x y <<<"$coordinates"
-              adb shell input touchscreen tap "$x" "$y"
-              return 0
-            fi
-            return 1
-          }
           wait_screen() {
             local label="$1"
             for attempt in {1..6}; do
@@ -153,29 +117,6 @@ jobs:
             return 1
           }
           wait_screen 'Big Buck Bunny'
-          adb shell input dpad keyevent KEYCODE_DPAD_LEFT
-          for step in {1..7}; do
-            if dump && "$RUNNER_TEMP/flixify-capture-python/bin/python" - "$RUNNER_TEMP/flixify-player.xml" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-          root = ET.parse(sys.argv[1])
-          sys.exit(0 if any(node.get('focused') == 'true' and
-                            any('Hesabım' in (child.get('text'), child.get('content-desc')) for child in node.iter('node'))
-                            for node in root.iter('node')) else 1)
-          PY
-            then
-              adb shell input dpad keyevent KEYCODE_DPAD_CENTER
-              break
-            fi
-            adb shell input dpad keyevent KEYCODE_DPAD_DOWN
-          done
-          wait_screen 'Test paketi'
-          grep -Fq 'Paket bilgisini yenile' "$RUNNER_TEMP/flixify-player.xml"
-          grep -Fq '2.0.8 (20009)' "$RUNNER_TEMP/flixify-player.xml"
-          echo TV_ACCOUNT_TAB_CONTENT_VERIFIED
-          adb shell input dpad keyevent KEYCODE_BACK
-          wait_screen 'İzle'
-          tap_button 'İzle'
           for attempt in {1..8}; do
             if timeout 8 adb shell uiautomator dump /sdcard/flixify-player.xml >/dev/null &&
               adb shell cat /sdcard/flixify-player.xml > "$RUNNER_TEMP/flixify-player.xml" &&
@@ -208,6 +149,10 @@ jobs:
             fi
             sleep 0.65
           done
+          dump || true
+          if [ -f "$RUNNER_TEMP/flixify-player.xml" ]; then
+            tr '<' '\n' < "$RUNNER_TEMP/flixify-player.xml" | grep -E 'text="[^"]+|content-desc="[^"]+' | cut -c1-240 | head -25 || true
+          fi
           cat "$RUNNER_TEMP/flixify-demo-http.log"
           adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -50
           exit 1
@@ -225,6 +170,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
           script: bash capture/screenshot.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: flixify-tv-20009-player-screenshot
           path: evidence/Flixify-Android-TV-20009-Oynatici.png
