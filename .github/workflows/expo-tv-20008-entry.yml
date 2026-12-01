@@ -1,0 +1,139 @@
+name: Verify the exact signed 20008 APK with TV remote input
+on:
+  push:
+    branches: [codex/android-tv-expo-2]
+    paths: ['.github/workflows/expo-tv-20008-entry.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  remote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: flixify-tv-signed-20008
+          path: delivery/
+          github-token: ${{ github.token }}
+          run-id: 46614762691
+      - name: Verify the signed APK and prepare the controller probe
+        run: |
+          printf '%s  %s\n' 7bae1834642067357770a2523163718c6a71b80495103d88aab131dd4bf83c1d delivery/Flixify-Expo-TV-2.0.7-Test.apk | sha256sum -c
+          sudo chmod a+rw /dev/kvm
+          cat >"$RUNNER_TEMP/flixify-dpad.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          package=vip.flixify.tv.expo.candidate
+          window_path=/sdcard/flixify-window.xml
+          hierarchy="$RUNNER_TEMP/flixify-window.xml"
+          adb install --abi x86_64 delivery/Flixify-Expo-TV-2.0.7-Test.apk
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package"
+          snapshot() {
+            timeout 8 adb shell uiautomator dump "$window_path" >/dev/null 2>&1 &&
+              adb shell cat "$window_path" >"$hierarchy"
+          }
+          observed() {
+            python3 - "$hierarchy" "$1" <<'PY'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1])
+          task = sys.argv[2]
+          labels = {
+              'Kumandayla giriş yap', 'Kodu yenile', 'QR ile giriş yap',
+              'E-posta adresi', 'Flixify başlatılamadı.', 'Kod gönder',
+          }
+
+          def has_label(node, label):
+              return any(label in child.attrib.values()
+                         for child in node.iter("node"))
+
+          if task == 'screen':
+              for node in root.iter('node'):
+                  names = [node.get(key) for key in ('text', 'content-desc') if node.get(key) in labels]
+                  if names or node.get('focused') == 'true':
+                      print('TV_QA_NODE', ','.join(names) or 'unlabelled',
+                            node.get('class'), 'focus=' + node.get('focused', ''),
+                            'clickable=' + node.get('clickable', ''),
+                            node.get('bounds'))
+              sys.exit(0)
+
+          if task == 'email':
+              sys.exit(0 if has_label(root, 'QR ile giriş yap') and has_label(root, 'E-posta adresi') else 1)
+
+          for node in root.iter('node'):
+              if node.get('clickable') != 'true' or not has_label(node, 'Kumandayla giriş yap'):
+                  continue
+              if task == 'focus' and node.get('focused') == 'true':
+                  sys.exit(0)
+              if task == 'center':
+                  bounds = [int(value) for value in re.findall(r'\d+', node.get('bounds', ''))]
+                  if len(bounds) == 4:
+                      print((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
+                      sys.exit(0)
+          sys.exit(1)
+          PY
+          }
+          wait_for_view() {
+            for try in 1 2 3 4 5; do
+              if snapshot && observed "$1"; then return 0; fi
+            done
+            return 1
+          }
+          for try in 1 2 3 4 5; do
+            if snapshot && observed center >/dev/null; then break; fi
+          done
+          observed screen
+          if ! observed focus; then
+            for direction in DOWN DOWN UP UP; do
+              adb shell input dpad keyevent "KEYCODE_DPAD_$direction"
+              if snapshot && observed focus; then break; fi
+            done
+          fi
+          observed focus
+          echo 'TV_QA_REMOTE_LOGIN_CLICKABLE_FOCUSED'
+          adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+          if wait_for_view email; then
+            echo 'TV_QA_DPAD_EMAIL_OK'
+            adb shell input dpad keyevent KEYCODE_BACK
+            test -n "$(wait_for_view center)"
+            echo 'TV_QA_DPAD_BACK_OK'
+            exit 0
+          fi
+          echo 'TV_QA_DPAD_EMAIL_FAILED'
+          observed screen
+          adb shell input keyboard keyevent KEYCODE_ENTER
+          if wait_for_view email; then
+            echo 'TV_QA_KEYBOARD_EMAIL_OK'
+          else
+            echo 'TV_QA_KEYBOARD_EMAIL_FAILED'
+            coordinates=$(observed center || true)
+            if [ -n "$coordinates" ]; then
+              read -r x y <<<"$coordinates"
+              adb shell input touchscreen tap "$x" "$y"
+              if wait_for_view email; then
+                echo 'TV_QA_TOUCH_EMAIL_OK'
+              else
+                echo 'TV_QA_TOUCH_EMAIL_FAILED'
+                observed screen
+              fi
+            fi
+          fi
+          adb logcat -d -s ReactNativeJS:E AndroidRuntime:E | tail -70
+          exit 1
+          SH
+          bash -n "$RUNNER_TEMP/flixify-dpad.sh"
+      - name: Exercise OK and Back with D-pad event source
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash "$RUNNER_TEMP/flixify-dpad.sh"
