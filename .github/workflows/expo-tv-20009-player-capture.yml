@@ -1,0 +1,215 @@
+name: Capture the 20009 Flixify TV video player
+on:
+  push:
+    branches: [codex/android-tv-expo-2]
+    paths: ['.github/workflows/expo-tv-20009-player-capture.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the captured 20009 player from the reviewed snapshot
+        run: |
+          snapshot=.github/workflows/expo-tv-20009-source.tar.gz
+          printf '%s  %s\n' 9bc6b51854498c61cb8fc13dd3dcd8f77ac6a4300368992e3eb8b0da6b9ff167 "$snapshot" | sha256sum -c
+          tar -xzf "$snapshot"
+          cd clients/expo-tv
+          sha256sum src/Player.jsx src/ui.jsx src/Account.jsx src/Browse.jsx > "$RUNNER_TEMP/flixify-player-sources.sha256"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          config = Path('app.json')
+          app = json.loads(config.read_text())
+          app['expo']['name'] = 'Flixify TV 20009 UI Capture'
+          app['expo']['android']['package'] = 'vip.flixify.tv.expo.screenshot'
+          config.write_text(json.dumps(app, indent=2))
+
+          plugin = Path('plugins/tv.cjs')
+          source = plugin.read_text()
+          assert source.count('>tv.flixify.vip<') == 1
+          plugin.write_text(source.replace('>tv.flixify.vip<', '>10.0.2.2<'))
+
+          view = Path('modules/flixify-vlc/android/src/main/java/vip/flixify/player/FlixifyVlcView.kt')
+          source = view.read_text()
+          assert 'uri.host != "tv.flixify.vip" || uri.port != 8080' in source
+          view.write_text(source.replace('uri.host != "tv.flixify.vip" || uri.port != 8080',
+                                         'uri.host != "10.0.2.2" || uri.port != 18788'))
+          catalog = Path('src/catalog.mjs')
+          source = catalog.read_text()
+          assert source.count('return [origin,item.kind') == 1
+          catalog.write_text(source.replace("return [origin,item.kind", "return ['http://10.0.2.2:18788',item.kind"))
+
+          network = Path('src/network.js')
+          source = network.read_text()
+          start = source.index('export function catalogRequest')
+          network.write_text(source[:start] + """
+          export async function catalogRequest(source, action) {
+            if (action === 'get_vod_categories') return [{category_id: '1', category_name: 'TR | Animasyon'}];
+            if (action === 'get_vod_streams') return [{stream_id: '1', category_id: '1',
+              name: 'Big Buck Bunny · Test filmi', container_extension: 'mp4'}];
+            return [];
+          }
+          """)
+          PY
+          cat > index.js <<'JS'
+          import React from 'react';
+          import { registerRootComponent } from 'expo';
+          import { View, StatusBar } from 'react-native';
+          import Browse from './src/Browse';
+          const expiry = new Date(Date.now() + 900_000).toISOString();
+          const source = {providerOrigin: 'http://tv.flixify.vip:8080', accountId: 'isolated-tv-fixture',
+            username: 'demo', password: 'demo', sourceVersion: 'test', expiresAt: expiry, moviePolicy: 'general-audience-only'};
+          const loadAccount = async () => ({id: source.accountId, status: 'active', hasAssignedLink: true,
+            hasActiveSubscription: true, activePackage: {title:'Test paketi', endsAt: expiry}});
+          function Capture() {
+            return <View style={{flex:1,backgroundColor:'#090a0e'}}><StatusBar hidden/>
+              <Browse source={source} loadAccount={loadAccount} logout={()=>{}} recheck={()=>{}}/>
+            </View>;
+          }
+          registerRootComponent(Capture);
+          JS
+          sha256sum -c "$RUNNER_TEMP/flixify-player-sources.sha256"
+          npm ci --workspaces=false
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP" > /dev/null
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+      - name: Prepare the licensed sample video
+        run: |
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y ffmpeg python3-pil
+          mkdir -p capture/fixture evidence
+          curl --retry 3 --fail --silent --show-error --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o "$RUNNER_TEMP/bunny.mp4"
+          ffmpeg -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 24 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
+          python3 - <<'PY'
+          from pathlib import Path
+          fixture = Path('.github/tests/expo-tv/http-fixture.py').read_text()
+          fixture = fixture.replace("    def do_GET(self):\n", "    def do_GET(self):\n        if self.path == '/movie/demo/demo/1.mp4':\n            self.path = '/clip.mp4'\n")
+          Path('capture/serve.py').write_text(fixture)
+          PY
+          cat > capture/screenshot.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          apk=clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          adb install --abi x86_64 "$apk"
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell wm size | grep -F 1920x1080
+          repo="$PWD"
+          (cd capture && exec python3 serve.py) >"$RUNNER_TEMP/flixify-demo-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 4 --retry-connrefused --max-time 5 -I http://127.0.0.1:18788/clip.mp4
+          package=vip.flixify.tv.expo.screenshot
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package" | grep -F 'Status: ok'
+          dump() {
+            timeout 8 adb shell uiautomator dump /sdcard/flixify-player.xml >/dev/null &&
+              adb shell cat /sdcard/flixify-player.xml > "$RUNNER_TEMP/flixify-player.xml"
+          }
+          tap_button() {
+            local coordinates
+            coordinates=$(/usr/bin/python3 - "$RUNNER_TEMP/flixify-player.xml" "$1" <<'PY'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1])
+          label = sys.argv[2]
+          for node in root.iter('node'):
+              if node.get('clickable') != 'true':
+                  continue
+              if any(label in (child.get('text'), child.get('content-desc')) for child in node.iter('node')):
+                  x0, y0, x1, y1 = map(int, re.findall(r'\d+', node.get('bounds', '')))
+                  print((x0 + x1) // 2, (y0 + y1) // 2)
+                  sys.exit(0)
+          sys.exit(1)
+          PY
+            )
+            if [ -n "$coordinates" ]; then
+              read -r x y <<<"$coordinates"
+              adb shell input touchscreen tap "$x" "$y"
+              return 0
+            fi
+            return 1
+          }
+          wait_screen() {
+            local label="$1"
+            for attempt in {1..6}; do
+              if dump && grep -Fq "$label" "$RUNNER_TEMP/flixify-player.xml"; then return 0; fi
+            done
+            return 1
+          }
+          wait_screen 'Big Buck Bunny'
+          tap_button 'Hesabım'
+          wait_screen 'Test paketi'
+          grep -Fq 'Paket bilgisini yenile' "$RUNNER_TEMP/flixify-player.xml"
+          grep -Fq '2.0.8 (20009)' "$RUNNER_TEMP/flixify-player.xml"
+          echo TV_ACCOUNT_TAB_CONTENT_VERIFIED
+          adb shell input dpad keyevent KEYCODE_BACK
+          wait_screen 'İzle'
+          tap_button 'İzle'
+          for attempt in {1..8}; do
+            if timeout 8 adb shell uiautomator dump /sdcard/flixify-player.xml >/dev/null &&
+              adb shell cat /sdcard/flixify-player.xml > "$RUNNER_TEMP/flixify-player.xml" &&
+              grep -Fq 'Big Buck Bunny' "$RUNNER_TEMP/flixify-player.xml" &&
+              grep -Fq 'Duraklat' "$RUNNER_TEMP/flixify-player.xml" &&
+              grep -Fq '10 saniye geri sar' "$RUNNER_TEMP/flixify-player.xml" &&
+              grep -Fq '10 saniye ileri sar' "$RUNNER_TEMP/flixify-player.xml" &&
+              grep -Fq 'Oynatma konumu' "$RUNNER_TEMP/flixify-player.xml"; then
+              adb exec-out screencap -p > "$RUNNER_TEMP/flixify-candidate.png"
+              if /usr/bin/python3 - "$RUNNER_TEMP/flixify-candidate.png" <<'PY'
+          import sys
+          from PIL import Image
+          image = Image.open(sys.argv[1]).convert('RGB')
+          assert image.size == (1920, 1080)
+          pixels = image.crop((300, 180, 1620, 790)).resize((48, 24)).getdata()
+          assert sum(max(pixel) - min(pixel) > 18 for pixel in pixels) > 150
+          PY
+              then
+                cp "$RUNNER_TEMP/flixify-candidate.png" "$repo/evidence/Flixify-Android-TV-20009-Oynatici.png"
+                cat "$RUNNER_TEMP/flixify-player-sources.sha256"
+                cat "$RUNNER_TEMP/flixify-demo-http.log"
+                echo TV_PLAYER_1920X1080_CAPTURE_VERIFIED
+                adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+                wait_screen 'content-desc="Oynat"'
+                adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+                wait_screen 'content-desc="Duraklat"'
+                echo TV_PLAYER_REMOTE_PAUSE_RESUME_VERIFIED
+                exit 0
+              fi
+            fi
+            sleep 0.65
+          done
+          cat "$RUNNER_TEMP/flixify-demo-http.log"
+          adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -50
+          exit 1
+          SH
+          bash -n capture/screenshot.sh
+      - name: Capture the actual player on Google TV at 1080p
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash capture/screenshot.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flixify-tv-20009-player-screenshot
+          path: evidence/Flixify-Android-TV-20009-Oynatici.png
+          if-no-files-found: error
