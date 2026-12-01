@@ -17,7 +17,7 @@ jobs:
         include:
           - api: 36
             abi: arm64-v8a
-            playback: false
+            playback: true
           - api: 30
             abi: armeabi-v7a
             playback: true
@@ -45,6 +45,24 @@ jobs:
           "$ANDROID_HOME/platform-tools/adb" start-server
           if [ "$PLAYBACK" = true ]; then
             tar -xzf .github/workflows/expo-tv-20005-native-source.tar.gz .github/tests/expo-tv
+            python3 - <<'PYTEST'
+          from pathlib import Path
+
+          player_test = Path('.github/tests/expo-tv/HttpPlayback.java')
+          player_test.write_text(player_test.read_text().replace('127.0.0.1:18788', '10.0.2.2:18788'))
+          smoke_test = Path('.github/tests/expo-tv/http-smoke.sh')
+          script = smoke_test.read_text()
+          start = 'trap \'kill "$server" 2>/dev/null || true\' EXIT\nadb reverse tcp:18788 tcp:18788'
+          assert start in script
+          replacement = '''report_fixture() {
+            cat http.log
+            kill "$server" 2>/dev/null || true
+          }
+          trap report_fixture EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 10 -I http://127.0.0.1:18788/clip.mp4
+          printf 'HEAD /clip.mp4 HTTP/1.0\\r\\nHost: 10.0.2.2\\r\\n\\r\\n' | timeout 8 adb shell 'toybox nc -w 5 10.0.2.2 18788' | head -6 || true'''
+          smoke_test.write_text(script.replace(start, replacement))
+          PYTEST
             host_jar=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -1)
             curl --retry 3 -fsSL https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.5/libvlc-all-3.7.5.aar -o "$RUNNER_TEMP/vlc.aar"
             unzip -p "$RUNNER_TEMP/vlc.aar" classes.jar > "$RUNNER_TEMP/vlc.jar"
@@ -74,6 +92,7 @@ jobs:
           on_error() {
             timeout 10 adb logcat -b crash -d | tail -100 || true
             timeout 10 adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -90 || true
+            timeout 10 adb logcat -d | grep -E 'VLC|MediaCodec|Codec2|FlixifyVlc|SurfaceTexture|NetworkSecurityConfig' | tail -100 || true
           }
           trap on_error ERR
           adb shell getprop ro.product.cpu.abilist
