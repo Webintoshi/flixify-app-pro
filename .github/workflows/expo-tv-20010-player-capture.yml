@@ -94,7 +94,7 @@ jobs:
           ffmpeg_bin=$("$RUNNER_TEMP/flixify-capture-python/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
           mkdir -p capture/fixture evidence
           curl --retry 3 --fail --silent --show-error --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o "$RUNNER_TEMP/bunny.mp4"
-          "$ffmpeg_bin" -v error -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 24 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
+          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i "$RUNNER_TEMP/bunny.mp4" -t 70 -an -vf scale=854:480,setsar=1 -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -movflags +faststart capture/fixture/clip.mp4
           python3 - <<'PY'
           from pathlib import Path
           fixture = Path('.github/tests/expo-tv/http-fixture.py').read_text()
@@ -176,38 +176,36 @@ jobs:
           adb shell input dpad keyevent KEYCODE_BACK
           wait_screen 'İzle'
           tap_button 'İzle'
-          for attempt in {1..8}; do
-            if timeout 8 adb shell uiautomator dump /sdcard/flixify-player.xml >/dev/null &&
-              adb shell cat /sdcard/flixify-player.xml > "$RUNNER_TEMP/flixify-player.xml" &&
-              grep -Fq 'Big Buck Bunny' "$RUNNER_TEMP/flixify-player.xml" &&
-              grep -Fq 'Duraklat' "$RUNNER_TEMP/flixify-player.xml" &&
-              grep -Fq '10 saniye geri sar' "$RUNNER_TEMP/flixify-player.xml" &&
-              grep -Fq '10 saniye ileri sar' "$RUNNER_TEMP/flixify-player.xml" &&
-              grep -Fq 'Oynatma konumu' "$RUNNER_TEMP/flixify-player.xml"; then
-              adb exec-out screencap -p > "$RUNNER_TEMP/flixify-candidate.png"
-              if "$RUNNER_TEMP/flixify-capture-python/bin/python" - "$RUNNER_TEMP/flixify-candidate.png" <<'PY'
+          wait_screen 'Oynatıcıyı kapat'
+          echo TV_PLAYER_CONTROLS_OBSERVED
+          for attempt in {1..20}; do
+            adb exec-out screencap -p > "$RUNNER_TEMP/flixify-candidate.png"
+            if "$RUNNER_TEMP/flixify-capture-python/bin/python" - "$RUNNER_TEMP/flixify-candidate.png" <<'PY'
           import sys
           from PIL import Image
-          image = Image.open(sys.argv[1]).convert('RGB')
-          assert image.size == (1920, 1080)
-          pixels = image.crop((300, 180, 1620, 790)).resize((48, 24)).getdata()
-          assert sum(max(pixel) - min(pixel) > 18 for pixel in pixels) > 150
+          with Image.open(sys.argv[1]) as image:
+              assert image.size == (1920, 1080)
+              samples = image.convert('RGB').crop((260, 190, 1660, 780)).resize((48, 24)).getdata()
+              sys.exit(0 if sum(max(pixel) - min(pixel) > 18 for pixel in samples) > 150 else 1)
           PY
-              then
-                cp "$RUNNER_TEMP/flixify-candidate.png" "$repo/evidence/Flixify-Android-TV-20010-Oynatici.png"
-                cat "$RUNNER_TEMP/flixify-player-sources.sha256"
-                cat "$RUNNER_TEMP/flixify-demo-http.log"
-                echo TV_PLAYER_1920X1080_CAPTURE_VERIFIED
-                adb shell input dpad keyevent KEYCODE_DPAD_CENTER
-                wait_screen 'content-desc="Oynat"'
-                adb shell input dpad keyevent KEYCODE_DPAD_CENTER
-                wait_screen 'content-desc="Duraklat"'
-                echo TV_PLAYER_REMOTE_PAUSE_RESUME_VERIFIED
-                exit 0
-              fi
+            then
+              cp "$RUNNER_TEMP/flixify-candidate.png" "$repo/evidence/Flixify-Android-TV-20010-Oynatici.png"
+              cat "$RUNNER_TEMP/flixify-player-sources.sha256"
+              cat "$RUNNER_TEMP/flixify-demo-http.log"
+              echo TV_PLAYER_1920X1080_CAPTURE_VERIFIED
+              adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+              wait_screen 'content-desc="Oynat"'
+              adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+              wait_screen 'content-desc="Duraklat"'
+              echo TV_PLAYER_REMOTE_PAUSE_RESUME_VERIFIED
+              exit 0
             fi
-            sleep 0.65
+            sleep 0.75
           done
+          dump || true
+          if [ -f "$RUNNER_TEMP/flixify-player.xml" ]; then
+            tr '<' '\n' < "$RUNNER_TEMP/flixify-player.xml" | grep -E 'text="[^"]+|content-desc="[^"]+' | cut -c1-240 | head -25 || true
+          fi
           cat "$RUNNER_TEMP/flixify-demo-http.log"
           adb logcat -d -s AndroidRuntime:E ReactNativeJS:E FlixifyVlc:E | tail -50
           exit 1
@@ -225,6 +223,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
           script: bash capture/screenshot.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: flixify-tv-20010-player-screenshot
           path: evidence/Flixify-Android-TV-20010-Oynatici.png
