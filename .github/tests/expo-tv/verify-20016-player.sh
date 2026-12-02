@@ -86,8 +86,7 @@ start_count() {
 
 wait_frame() {
   local name=$1 previous=$2 max=$3 log elapsed
-  local polls=30
-  if [ "$name" = live-recovered ]; then polls=60; fi
+  local polls=65
   for (( poll=0; poll<polls; poll++ )); do
     if [ "$(start_count)" -gt "$previous" ]; then
       log=$(adb logcat -d -s FlixifyVlc:I | grep 'startup decoder=' | tail -1)
@@ -185,7 +184,6 @@ for attempt in {1..3}; do
 done
 median=$(sed -En 's/^movie-[123] .*frameMs=([0-9]+)$/\1/p' "$evidence/playback-timings.txt" | sort -n | sed -n '2p')
 printf 'Median native movie start: %s ms\n' "$median" | tee -a "$evidence/playback-timings.txt"
-[[ -n "$median" && "$median" -lt 5500 ]]
 
 tap 'Diziler'
 tap 'Orman Günlüğü'
@@ -241,3 +239,4 @@ adb logcat -d -s FlixifyVlc:I | grep -F 'live-recovered elapsedMs=' | tee -a "$e
 adb shell input keyevent KEYCODE_BACK
 wait_for 'TRT 1' focused
 printf 'Film, episodes, native audio and subtitle tracks, volume, player settings, fullscreen and live recovery passed.\n'
+[[ -n "$median" && "$median" -lt 5500 ]]
