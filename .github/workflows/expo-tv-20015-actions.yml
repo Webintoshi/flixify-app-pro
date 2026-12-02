@@ -30,7 +30,12 @@ jobs:
           npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
           npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
           cd android
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+          set -o pipefail
+          logfile="$RUNNER_TEMP/flixify-gradle.log"
+          if ! ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 2>&1 | tee "$logfile"; then
+            grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)|Read timed out' "$logfile"
+            ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --refresh-dependencies
+          fi
       - name: Prepare the sample artwork and videos
         run: |
           sudo chmod a+rw /dev/kvm
