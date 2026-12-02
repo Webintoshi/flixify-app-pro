@@ -110,6 +110,34 @@ pause_video() {
   wait_for 'Oynat' clickable
 }
 
+timeline_seconds() {
+  python3 - "$RUNNER_TEMP/flixify-fixture.xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+for node in ET.parse(sys.argv[1]).iter("node"):
+    label = node.get("content-desc", "")
+    if not label.startswith("Oynatma konumu"):
+        continue
+    match = re.search(r"(\d+):(\d{2})\s*/", label)
+    if match:
+        minutes, seconds = map(int, match.groups())
+        print(minutes * 60 + seconds)
+        sys.exit()
+sys.exit(1)
+PY
+}
+
+wait_position() {
+  local expected=$1 position
+  for _ in {1..5}; do
+    if dump && position=$(timeline_seconds) && [ "$position" = "$expected" ]; then return; fi
+  done
+  printf 'Player position did not reach %s seconds.\n' "$expected" >&2
+  return 1
+}
+
 tap_track() {
   local pattern=$1 attempt xy
   for attempt in {1..4}; do
@@ -162,6 +190,20 @@ adb shell input keyevent KEYCODE_BACK
 tap 'Giriş yap'
 wait_for '2008 Filmler'
 
+tap 'Canlı TV'
+before=$(start_count)
+tap 'TRT 1'
+wait_frame 'live' "$before" 9000
+capture 'Canli-Oynatici'
+before=$(start_count)
+curl -fsS -X POST http://127.0.0.1:18788/freeze/live.ts -o /dev/null
+wait_frame 'live-recovered' "$before" 12000
+grep -F 'Live stream opened, request 2' "$evidence/fixture.log"
+adb logcat -d -s FlixifyVlc:I | grep -E 'fallback engine=media3 reason=(live-stall|error-2002)'
+adb logcat -d -s FlixifyVlc:I | grep -F 'live-recovered elapsedMs=' | tee -a "$evidence/playback-timings.txt"
+adb shell input keyevent KEYCODE_BACK
+wait_for 'TRT 1' focused
+
 tap 'Filmler'
 for attempt in {1..3}; do
   before=$(start_count)
@@ -170,7 +212,6 @@ for attempt in {1..3}; do
   if [ "$attempt" -eq 1 ]; then
     capture 'Film-Oynatici'
     pause_video
-    capture 'Film-Oynatici'
     if node_for 'Sezonlar ve bölümler' >/dev/null 2>&1; then
       printf 'Movies should not show the episode menu.\n' >&2
       exit 1
@@ -194,9 +235,12 @@ tap '1. Sezon · İlk Bölüm'
 wait_frame 'episode-1' "$before" 5500
 capture 'Dizi-Oynatici'
 pause_video
+initial_position=$(timeline_seconds)
+tap '10 saniye ileri sar'
+wait_position "$(( initial_position + 10 ))"
 capture 'Dizi-Oynatici'
-wait_for '10 saniye geri sar' clickable
-wait_for '10 saniye ileri sar' clickable
+tap '10 saniye geri sar'
+wait_position "$initial_position"
 tap 'Ses seviyesi'
 tap 'Sesi azalt'
 wait_for '%90'
@@ -228,18 +272,5 @@ wait_for '2. Sezon · Yeni Sezon'
 adb shell input keyevent KEYCODE_BACK
 wait_for '2. Sezon · Yeni Sezon' focused
 
-tap 'Canlı TV'
-before=$(start_count)
-tap 'TRT 1'
-wait_frame 'live' "$before" 9000
-capture 'Canli-Oynatici'
-before=$(start_count)
-curl -fsS -X POST http://127.0.0.1:18788/freeze/live.ts -o /dev/null
-wait_frame 'live-recovered' "$before" 12000
-grep -F 'Live stream opened, request 2' "$evidence/fixture.log"
-adb logcat -d -s FlixifyVlc:I | grep -E 'fallback engine=media3 reason=(live-stall|error-2002)'
-adb logcat -d -s FlixifyVlc:I | grep -F 'live-recovered elapsedMs=' | tee -a "$evidence/playback-timings.txt"
-adb shell input keyevent KEYCODE_BACK
-wait_for 'TRT 1' focused
 printf 'Film, episodes, native audio and subtitle tracks, volume, player settings, fullscreen and live recovery passed.\n'
 [[ -n "$median" && "$median" -lt 5500 ]]
