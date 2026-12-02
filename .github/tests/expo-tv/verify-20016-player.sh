@@ -109,7 +109,11 @@ pause_video() {
     read -r x y <<<"$target"
     adb shell input touchscreen tap "$x" "$y"
   else
-    press UP
+    if dump && node_for 'Oynatıcı kontrollerini göster' focused >/dev/null; then
+      press CENTER
+    else
+      tap 'Oynatıcı kontrollerini göster'
+    fi
     tap 'Duraklat'
   fi
   wait_for 'Oynat' clickable
