@@ -237,6 +237,7 @@ curl -fsS -X POST http://127.0.0.1:18788/freeze/live.ts -o /dev/null
 wait_frame 'live-recovered' "$before" 12000
 grep -F 'Live stream opened, request 2' "$evidence/fixture.log"
 adb logcat -d -s FlixifyVlc:I | grep -E 'fallback engine=media3 reason=(live-stall|error-2002)'
+adb logcat -d -s FlixifyVlc:I | grep -F 'live-recovered elapsedMs=' | tee -a "$evidence/playback-timings.txt"
 adb shell input keyevent KEYCODE_BACK
 wait_for 'TRT 1' focused
 printf 'Film, episodes, native audio and subtitle tracks, volume, player settings, fullscreen and live recovery passed.\n'

@@ -130,8 +130,10 @@ jobs:
             -metadata:s:s:0 language=deu -metadata:s:s:0 title=Deneme episode.mkv
           "$RUNNER_TEMP/flixify-ui-python/bin/python" "$GITHUB_WORKSPACE/.github/tests/expo-tv/prepare-20015-media.py"
       - name: Exercise browsing with the TV remote
+        id: tv_run
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
-        with:
+        with: &tv_runtime
           api-level: 36
           target: google-tv
           arch: x86_64
@@ -140,6 +142,14 @@ jobs:
           ram-size: 2048M
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
           script: bash .github/tests/expo-tv/verify-20016-player.sh
+      - name: Retry an emulator connection failure
+        id: tv_retry
+        if: steps.tv_run.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
+        uses: reactivecircus/android-emulator-runner@v2
+        with: *tv_runtime
+      - name: Check the TV run result
+        if: always() && !cancelled()
+        run: test "${{ steps.tv_run.outcome }}" = success || test "${{ steps.tv_retry.outcome }}" = success
       - uses: actions/upload-artifact@v4
         if: always()
         with:
