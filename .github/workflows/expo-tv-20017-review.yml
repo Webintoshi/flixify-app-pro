@@ -11,7 +11,6 @@ permissions:
 jobs:
   build:
     name: Build and verify signed 20017 APK
-    if: contains(join(github.event.head_commit.modified, ' '), 'expo-tv-20017-source.tar.gz') || contains(join(github.event.head_commit.added, ' '), 'expo-tv-20017-source.tar.gz')
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
