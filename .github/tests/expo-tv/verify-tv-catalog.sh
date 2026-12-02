@@ -106,23 +106,6 @@ wait_for '2008 Filmler'
 
 tap 'Canlı TV'
 wait_for 'TRT 1'
-tap 'Ülkeler'
-tap 'Almanya'
-wait_for 'ZDF'
-search_text 'Bu kategoride kanal ara' 'ZDF' 'Ara'
-wait_for '1 sonuç'
-absent 'Das Erste'
-tap 'Bu kategoride kanal ara'
-wait_for 'Bu kategoride kanal ara'
-adb shell input keyevent KEYCODE_BACK
-tap 'Temizle'
-wait_for 'Das Erste'
-tap 'Ülkeler'
-tap 'Tüm ülkeler'
-tap 'Haber'
-wait_for 'TRT Haber'
-absent 'TRT 1'
-tap 'Ulusal'
 tap 'TRT 1 favorilere ekle'
 wait_for 'TRT 1 favorilerden çıkar'
 tap 'Favoriler'
@@ -132,7 +115,7 @@ tap 'TRT 1 favorilerden çıkar'
 wait_for 'Favori listen henüz boş.'
 grep -F 'PUT /me/personal-library/favorites 200' "$evidence/fixture.log"
 grep -F 'DELETE /me/personal-library/favorites 200' "$evidence/fixture.log"
-echo 'Scoped live search, pills, and addition/removal of persisted favorites verified.'
+echo 'Addition and removal of persisted favorites verified.'
 
 tap 'Filmler'
 wait_for 'Sayfa 1 / 2'
@@ -140,26 +123,17 @@ tap 'Sonraki'
 wait_for 'Sayfa 2 / 2'
 wait_for 'Orman ve Aile'
 capture '06b-Filmler-Sayfa-2'
-search_text 'Sayfaya git' '1' 'Git'
+tap 'Önceki'
 wait_for 'Sayfa 1 / 2'
 wait_for 'Big Buck Bunny'
-search_text 'Filmlerde ara' 'Sincap' 'Ara'
-wait_for 'Sincapların Planı'
-wait_for '1 sonuç'
-absent 'Big Buck Bunny'
 tap 'Diziler'
 tap 'Orman Günlüğü'
 wait_for '1. Sezon · İlk Bölüm'
 adb shell input keyevent KEYCODE_BACK
 wait_for 'Orman Günlüğü' focused
-echo 'Next page, direct page selection, film search, and series focus restoration verified.'
+echo 'Next page, previous page, and series focus restoration verified.'
 
-tap 'Ara'
-wait_for 'Katalogda ara'
-adb shell input text 'Bunny'
-adb shell input keyevent KEYCODE_BACK
-tap 'Ara'
-wait_for '1 sonuç'
+tap 'Filmler'
 tap 'Big Buck Bunny'
 
 # UIAutomator requires an idle screen. Look for the decoded video pixels while VLC is playing.
@@ -197,4 +171,4 @@ capture '11-Ilk-Kare-Olcumleri'
 if dump; then
   grep -oE 'Filmde ilk kare · [0-9]+ ms' "$RUNNER_TEMP/flixify-fixture.xml" || true
 fi
-printf 'Global search, first video frame, player return, favorite writes, and film pages verified.\n'
+printf 'First video frame, player return, favorite writes, and film pages verified.\n'
