@@ -1,0 +1,159 @@
+name: Review Flixify TV 2.0.16
+on:
+  push:
+    branches: [codex/flixify-tv-20011-test]
+    paths:
+      - '.github/workflows/expo-tv-20017-review.yml'
+      - '.github/workflows/expo-tv-20017-source.tar.gz'
+      - '.github/tests/expo-tv/*20017*'
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build and verify signed 20017 APK
+    if: contains(join(github.event.head_commit.modified, ' '), 'expo-tv-20017-source.tar.gz') || contains(join(github.event.head_commit.added, ' '), 'expo-tv-20017-source.tar.gz')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore the reviewed source and build
+        run: |
+          tar -xzf .github/workflows/expo-tv-20017-source.tar.gz
+          cd clients/expo-tv
+          npm ci --workspaces=false
+          npm test
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          grep -Fx expo.useLegacyPackaging=true android/gradle.properties
+          cd android
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --max-workers=2
+      - name: Sign and verify the APK
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1 | xargs dirname)
+          umask 077
+          export TV_TEST_STORE_PASSWORD=$(openssl rand -hex 24)
+          printf '::add-mask::%s\n' "$TV_TEST_STORE_PASSWORD"
+          store="$RUNNER_TEMP/flixify-tv-20017.p12"
+          trap 'rm -f -- "$store"' EXIT
+          keytool -genkeypair -keystore "$store" -storetype PKCS12 -storepass:env TV_TEST_STORE_PASSWORD \
+            -alias flixify-candidate -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Flixify TV 2.0.16 Test'
+          mkdir -p delivery
+          apk=delivery/Flixify-Expo-TV-2.0.16-Test.apk
+          "$tools/apksigner" sign --ks "$store" --ks-pass env:TV_TEST_STORE_PASSWORD --v4-signing-enabled false \
+            --out "$apk" clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/flixify-badging.txt"
+          grep -F "package: name='vip.flixify.tv.expo.test20017' versionCode='20017' versionName='2.0.16'" "$RUNNER_TEMP/flixify-badging.txt"
+          grep -F "minSdkVersion:'24'" "$RUNNER_TEMP/flixify-badging.txt"
+          grep -E '^leanback-launchable-activity:' "$RUNNER_TEMP/flixify-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/flixify-badging.txt"; then exit 1; fi
+          python3 - "$apk" <<'PY'
+          import sys
+          from zipfile import ZIP_DEFLATED, ZipFile
+          with ZipFile(sys.argv[1]) as package:
+              for abi in ("armeabi-v7a", "arm64-v8a", "x86_64"):
+                  for library in ("libreactnative.so", "libvlc.so", "libvlcjni.so"):
+                      assert package.getinfo(f"lib/{abi}/{library}").compress_type == ZIP_DEFLATED
+          PY
+          (cd delivery && sha256sum Flixify-Expo-TV-2.0.16-Test.apk > Flixify-Expo-TV-2.0.16-Test.apk.sha256)
+          cat delivery/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flixify-tv-signed-20017
+          path: delivery/
+          if-no-files-found: error
+  screens:
+    name: Verify QR sign-in, directional focus, and playback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the isolated browsing fixture
+        run: |
+          tar -xzf .github/workflows/expo-tv-20017-source.tar.gz
+          cd clients/expo-tv
+          python3 ../../.github/tests/expo-tv/capture-20011.py
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/timing.js")
+          text = path.read_text()
+          anchor = "  const elapsed = Math.round(performance.now() - selection.startedAt);"
+          assert text.count(anchor) == 1
+          path.write_text(text.replace(anchor, anchor + "\n  console.info('TV fixture first frame', selection.kind, elapsed);"))
+          PY
+          npm ci --workspaces=false
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          cd android
+          set -o pipefail
+          logfile="$RUNNER_TEMP/flixify-gradle.log"
+          if ! ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 2>&1 | tee "$logfile"; then
+            grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)|Read timed out' "$logfile"
+            ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --refresh-dependencies
+          fi
+      - name: Prepare the sample artwork and videos
+        run: |
+          sudo chmod a+rw /dev/kvm
+          python3 -m venv "$RUNNER_TEMP/flixify-ui-python"
+          "$RUNNER_TEMP/flixify-ui-python/bin/pip" install 'qrcode[pil]==8.2' 'imageio-ffmpeg==0.6.0'
+          ffmpeg_bin=$("$RUNNER_TEMP/flixify-ui-python/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+          mkdir -p "$RUNNER_TEMP/flixify-ui-media"
+          cd "$RUNNER_TEMP/flixify-ui-media"
+          ln -s . fixture
+          curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
+          "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
+          "$ffmpeg_bin" -v error -ss 12 -i clip.mp4 -frames:v 1 backdrop.jpg
+          for index in {0..7}; do
+            "$ffmpeg_bin" -v error -ss "$((index * 3 + 2))" -i clip.mp4 -frames:v 1 -vf crop=320:480:240:0 "poster-$index.jpg"
+          done
+          "$ffmpeg_bin" -v error -i clip.mp4 -c copy -f mpegts live.ts
+          printf '%s\n' '1' '00:00:00,200 --> 00:00:05,000' 'Altyazı denemesi' '' > subtitle.srt
+          "$ffmpeg_bin" -v error -i clip.mp4 -f lavfi -i 'sine=frequency=440:duration=75' \
+            -f lavfi -i 'sine=frequency=660:duration=75' -i subtitle.srt \
+            -map 0:v -map 1:a -map 2:a -map 3:s -c:v copy -c:a aac -c:s srt \
+            -metadata:s:a:0 language=eng -metadata:s:a:0 title=Ana \
+            -metadata:s:a:1 language=tur -metadata:s:a:1 title=Alternatif \
+            -metadata:s:s:0 language=deu -metadata:s:s:0 title=Deneme episode.mkv
+          "$RUNNER_TEMP/flixify-ui-python/bin/python" "$GITHUB_WORKSPACE/.github/tests/expo-tv/prepare-20015-media.py"
+      - name: Exercise browsing with the TV remote
+        id: tv_run
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with: &tv_runtime
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 210
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: TV_CHECK_PAIRING_AND_FOCUS=1 bash .github/tests/expo-tv/verify-20016-player.sh
+      - name: Retry an emulator connection failure
+        id: tv_retry
+        if: steps.tv_run.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
+        uses: reactivecircus/android-emulator-runner@v2
+        with: *tv_runtime
+      - name: Check the TV run result
+        if: always() && !cancelled()
+        run: test "${{ steps.tv_run.outcome }}" = success || test "${{ steps.tv_retry.outcome }}" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flixify-tv-20017-screens
+          path: evidence/
+          if-no-files-found: warn
