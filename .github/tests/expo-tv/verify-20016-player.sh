@@ -104,8 +104,14 @@ wait_frame() {
 }
 
 pause_video() {
-  if ! dump || ! node_for 'Duraklat' clickable >/dev/null 2>&1; then press CENTER; fi
-  tap 'Duraklat'
+  local x y target
+  if dump && target=$(node_for 'Duraklat' clickable); then
+    read -r x y <<<"$target"
+    adb shell input touchscreen tap "$x" "$y"
+  else
+    press UP
+    tap 'Duraklat'
+  fi
   wait_for 'Oynat' clickable
 }
 
@@ -167,6 +173,7 @@ for attempt in {1..3}; do
   tap 'Big Buck Bunny'
   wait_frame "movie-$attempt" "$before" 5500
   if [ "$attempt" -eq 1 ]; then
+    capture 'Film-Oynatici'
     pause_video
     capture 'Film-Oynatici'
     if node_for 'Sezonlar ve bölümler' >/dev/null 2>&1; then
@@ -190,6 +197,7 @@ tap 'Orman Günlüğü'
 before=$(start_count)
 tap '1. Sezon · İlk Bölüm'
 wait_frame 'episode-1' "$before" 5500
+capture 'Dizi-Oynatici'
 pause_video
 capture 'Dizi-Oynatici'
 wait_for '10 saniye geri sar' clickable
