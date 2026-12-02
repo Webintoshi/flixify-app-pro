@@ -104,18 +104,9 @@ wait_frame() {
 }
 
 pause_video() {
-  local x y target
-  if dump && target=$(node_for 'Duraklat' clickable); then
-    read -r x y <<<"$target"
-    adb shell input touchscreen tap "$x" "$y"
-  else
-    if dump && node_for 'Oynatıcı kontrollerini göster' focused >/dev/null; then
-      press CENTER
-    else
-      tap 'Oynatıcı kontrollerini göster'
-    fi
-    tap 'Duraklat'
-  fi
+  # The active timeline emits accessibility updates. Touch its play button before asking
+  # UI Automator to wait for an idle accessibility tree on the 1080p test profile.
+  adb shell input touchscreen tap 102 1010
   wait_for 'Oynat' clickable
 }
 
@@ -215,7 +206,7 @@ tap 'Ses parçaları'
 tap_track 'Alternatif|Türkçe|Turkish|Track 2|Parça 2'
 wait_track_selected audio
 tap 'Altyazılar'
-tap_track 'Deneme|Deutsch|German|Track 1|Parça 1'
+tap_track 'Deneme|Almanca|Deutsch|German|Track 1|Parça 1'
 wait_track_selected subtitles
 tap 'Oynatıcı ayarları'
 wait_for 'Oynatma hızı'

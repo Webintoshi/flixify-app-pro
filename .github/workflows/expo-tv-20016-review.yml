@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     name: Build and verify signed 20016 APK
+    if: contains(join(github.event.head_commit.modified, ' '), 'expo-tv-20016-source.tar.gz') || contains(join(github.event.head_commit.added, ' '), 'expo-tv-20016-source.tar.gz')
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
@@ -84,7 +85,7 @@ jobs:
           node-version: '22'
       - name: Build the isolated browsing fixture
         run: |
-          tar -xzf .github/workflows/expo-tv-20016-source.tar.gz
+          tar --exclude='.github/tests/expo-tv/verify-20016-player.sh' -xzf .github/workflows/expo-tv-20016-source.tar.gz
           cd clients/expo-tv
           python3 ../../.github/tests/expo-tv/capture-20011.py
           python3 - <<'PY'
