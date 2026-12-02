@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$PWD
+evidence=$repo/evidence
+mkdir -p "$evidence"
+(cd "$RUNNER_TEMP/flixify-ui-media" && exec "$RUNNER_TEMP/flixify-ui-python/bin/python" "$repo/.github/tests/expo-tv/fixture-20016.py") >"$evidence/fixture.log" 2>&1 &
+server=$!
+cleanup() {
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    adb exec-out screencap -p >"$evidence/failure.png" || true
+    cp "$RUNNER_TEMP/flixify-fixture.xml" "$evidence/failure.xml" || true
+  fi
+  adb logcat -d -s AndroidRuntime:E ReactNativeJS:I FlixifyVlc:I >"$evidence/android.log" || true
+  kill "$server" 2>/dev/null || true
+}
+trap cleanup EXIT
+curl -fsS --retry 5 --retry-connrefused -I http://127.0.0.1:18788/clip.mp4 >/dev/null
+
+apk=clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
+package=vip.flixify.tv.expo.fixture20011
+adb install --abi x86_64 "$apk"
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package" | grep -F 'Status: ok'
+
+dump() {
+  timeout 8 adb shell uiautomator dump /sdcard/flixify-fixture.xml >/dev/null 2>&1 &&
+    adb shell cat /sdcard/flixify-fixture.xml >"$RUNNER_TEMP/flixify-fixture.xml"
+}
+
+node_for() {
+  python3 - "$RUNNER_TEMP/flixify-fixture.xml" "$1" "${2:-visible}" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+tree, label, mode = sys.argv[1:]
+nodes = list(ET.parse(tree).iter("node"))
+matches = []
+for node in nodes:
+    if mode == "focused" and node.get("focused") != "true":
+        continue
+    if mode == "clickable" and node.get("clickable") != "true":
+        continue
+    if node.get("content-desc") == label:
+        priority = 0
+    elif node.get("text") == label:
+        priority = 1
+    elif mode != "visible" and any(label in (child.get("text"), child.get("content-desc")) for child in node.iter("node")):
+        priority = 2
+    else:
+        continue
+    x0, y0, x1, y1 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+    if x1 > x0 and y1 > y0:
+        matches.append((priority, (x1 - x0) * (y1 - y0), (x0 + x1) // 2, (y0 + y1) // 2))
+if not matches:
+    sys.exit(1)
+_, _, x, y = min(matches)
+print(x, y)
+PY
+}
+
+wait_for() {
+  for _ in {1..9}; do
+    if dump && node_for "$1" "${2:-visible}" >/dev/null; then return; fi
+  done
+  printf 'Expected UI element missing: %s (%s)\n' "$1" "${2:-visible}" >&2
+  return 1
+}
+
+tap() {
+  wait_for "$1" clickable
+  local x y
+  read -r x y <<<"$(node_for "$1" clickable)"
+  adb shell input touchscreen tap "$x" "$y"
+}
+
+press() { adb shell input dpad keyevent "KEYCODE_DPAD_$1"; }
+capture() { adb exec-out screencap -p >"$evidence/$1.png"; }
+
+start_count() {
+  (adb logcat -d -s FlixifyVlc:I | grep -c 'startup decoder=') || true
+}
+
+wait_frame() {
+  local name=$1 previous=$2 max=$3 log elapsed
+  local polls=30
+  if [ "$name" = live-recovered ]; then polls=60; fi
+  for (( poll=0; poll<polls; poll++ )); do
+    if [ "$(start_count)" -gt "$previous" ]; then
+      log=$(adb logcat -d -s FlixifyVlc:I | grep 'startup decoder=' | tail -1)
+      elapsed=$(sed -E 's/.*frameMs=([0-9]+).*/\1/' <<< "$log")
+      printf '%s %s\n' "$name" "$log" | tee -a "$evidence/playback-timings.txt"
+      if [ "$elapsed" -ge "$max" ]; then
+        printf '%s exceeded the comparison limit of %s ms.\n' "$name" "$max" | tee -a "$evidence/playback-timings.txt"
+      fi
+      return
+    fi
+    sleep 0.5
+  done
+  printf 'No displayed video frame for %s\n' "$name" >&2
+  return 1
+}
+
+pause_video() {
+  if ! dump || ! node_for 'Duraklat' clickable >/dev/null 2>&1; then press CENTER; fi
+  tap 'Duraklat'
+  wait_for 'Oynat' clickable
+}
+
+tap_track() {
+  local pattern=$1 attempt xy
+  for attempt in {1..4}; do
+    dump || continue
+    xy=$(python3 - "$RUNNER_TEMP/flixify-fixture.xml" "$pattern" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+path, pattern = sys.argv[1:]
+for node in ET.parse(path).iter("node"):
+    if node.get("clickable") != "true":
+        continue
+    title = node.get("content-desc") or node.get("text") or ""
+    if re.search(pattern, title, re.IGNORECASE):
+        a, b, c, d = map(int, re.findall(r"\d+", node.get("bounds")))
+        if a < c and b < d:
+            print((a + c) // 2, (b + d) // 2)
+            break
+PY
+)
+    if [ -n "$xy" ]; then
+      local x y
+      read -r x y <<< "$xy"
+      adb shell input touchscreen tap "$x" "$y"
+      return
+    fi
+  done
+  printf 'Track missing: %s\n' "$pattern" >&2
+  return 1
+}
+
+wait_track_selected() {
+  local type=$1
+  for _ in {1..8}; do
+    if adb logcat -d -s FlixifyVlc:I | grep -E "track type=$type id=[0-9]+"; then return; fi
+    sleep 0.25
+  done
+  return 1
+}
+
+wait_for 'Kumandayla giriş yap' focused
+press CENTER
+tap 'E-posta adresi'
+adb shell input text 'tv-test@example.invalid'
+adb shell input keyevent KEYCODE_BACK
+tap 'Kod gönder'
+tap '6 haneli kod'
+adb shell input text '123456'
+adb shell input keyevent KEYCODE_BACK
+tap 'Giriş yap'
+wait_for '2008 Filmler'
+
+tap 'Filmler'
+for attempt in {1..3}; do
+  before=$(start_count)
+  tap 'Big Buck Bunny'
+  wait_frame "movie-$attempt" "$before" 5500
+  if [ "$attempt" -eq 1 ]; then
+    pause_video
+    capture 'Film-Oynatici'
+    if node_for 'Sezonlar ve bölümler' >/dev/null 2>&1; then
+      printf 'Movies should not show the episode menu.\n' >&2
+      exit 1
+    fi
+    tap 'Tam ekran'
+    sleep 0.4
+    capture 'Film-Tam-Ekran'
+    press CENTER
+    wait_for 'Tam ekran' clickable
+  fi
+  adb shell input keyevent KEYCODE_BACK
+  wait_for 'Big Buck Bunny'
+done
+median=$(sed -En 's/^movie-[123] .*frameMs=([0-9]+)$/\1/p' "$evidence/playback-timings.txt" | sort -n | sed -n '2p')
+printf 'Median native movie start: %s ms\n' "$median" | tee -a "$evidence/playback-timings.txt"
+[[ -n "$median" && "$median" -lt 5500 ]]
+
+tap 'Diziler'
+tap 'Orman Günlüğü'
+before=$(start_count)
+tap '1. Sezon · İlk Bölüm'
+wait_frame 'episode-1' "$before" 5500
+pause_video
+capture 'Dizi-Oynatici'
+wait_for '10 saniye geri sar' clickable
+wait_for '10 saniye ileri sar' clickable
+tap 'Ses seviyesi'
+tap 'Sesi azalt'
+wait_for '%90'
+adb shell input keyevent KEYCODE_BACK
+
+tap 'Ses parçaları'
+tap_track 'Alternatif|Türkçe|Turkish|Track 2|Parça 2'
+wait_track_selected audio
+tap 'Altyazılar'
+tap_track 'Deneme|Deutsch|German|Track 1|Parça 1'
+wait_track_selected subtitles
+tap 'Oynatıcı ayarları'
+wait_for 'Oynatma hızı'
+tap '1,25×'
+wait_for 'Ekranı doldur'
+adb shell input keyevent KEYCODE_BACK
+tap 'Sezonlar ve bölümler'
+wait_for '1. Sezon · İkinci Bölüm' clickable
+capture 'Dizi-Bolumler'
+before=$(start_count)
+tap '1. Sezon · İkinci Bölüm'
+wait_frame 'episode-2' "$before" 5500
+pause_video
+before=$(start_count)
+tap 'Sonraki bölüm'
+wait_frame 'episode-next-season' "$before" 5500
+pause_video
+wait_for '2. Sezon · Yeni Sezon'
+adb shell input keyevent KEYCODE_BACK
+wait_for '2. Sezon · Yeni Sezon' focused
+
+tap 'Canlı TV'
+before=$(start_count)
+tap 'TRT 1'
+wait_frame 'live' "$before" 9000
+capture 'Canli-Oynatici'
+before=$(start_count)
+curl -fsS -X POST http://127.0.0.1:18788/freeze/live.ts -o /dev/null
+wait_frame 'live-recovered' "$before" 12000
+grep -F 'Live stream opened, request 2' "$evidence/fixture.log"
+adb logcat -d -s FlixifyVlc:I | grep -E 'fallback engine=media3 reason=(live-stall|error-2002)'
+adb shell input keyevent KEYCODE_BACK
+wait_for 'TRT 1' focused
+printf 'Film, episodes, native audio and subtitle tracks, volume, player settings, fullscreen and live recovery passed.\n'

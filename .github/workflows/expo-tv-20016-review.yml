@@ -87,6 +87,14 @@ jobs:
           tar -xzf .github/workflows/expo-tv-20016-source.tar.gz
           cd clients/expo-tv
           python3 ../../.github/tests/expo-tv/capture-20011.py
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/timing.js")
+          text = path.read_text()
+          anchor = "  const elapsed = Math.round(performance.now() - selection.startedAt);"
+          assert text.count(anchor) == 1
+          path.write_text(text.replace(anchor, anchor + "\n  console.info('TV fixture first frame', selection.kind, elapsed);"))
+          PY
           npm ci --workspaces=false
           npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
           npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
