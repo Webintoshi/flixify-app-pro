@@ -27,7 +27,7 @@ For macOS development-only UI review, point `QT_ROOT` at a Qt 6.10+ desktop SDK 
 
 ## Package and evidence
 
-The `Windows native TEST package` GitHub workflow runs on `windows-2022` after a push to `codex/windows-native-20261101`, or manually. It uses pinned action commits, verified official archives, a neutral `C:/flixify` source/build path, two compile jobs, bounded downloads and disk checks. It never creates a GitHub release.
+The `Windows native packages` GitHub workflow runs on `windows-2022` after Windows source changes on a configured build branch, or manually. It uses pinned action commits, verified official archives, a neutral `C:/flixify` source/build path, two compile jobs, bounded downloads and disk checks.
 
 Packaging deploys Qt/QML/compiler libraries, the full VLC plugin tree and upstream notices. `qt.conf` keeps Qt plugin discovery in the package; VLC loads only its bundled `libvlc.dll`, `libvlccore.dll` and `plugins/` tree. A separately installed VLC is unnecessary. Production binaries contain no bundled account or fixture switch; loopback fixtures belong to test executables.
 
@@ -49,6 +49,14 @@ The player follows the native Mac control hierarchy: compact icon tools, bottom 
 The portable ZIP includes the same runtime and diagnostic screenshots/reports. Fixture media, test executables, temporary profiles and build caches are excluded. `verify_install.ps1` checks that the installer is unsigned and records that status honestly. Windows may show SmartScreen or unknown-publisher warnings; this project makes no warning-free claim.
 
 The workflow fails when compilation, deployment, smoke evidence, dependencies, privacy checks, installer or hashes are incomplete. A failed run may upload diagnostic logs, but cannot upload a verified package artifact.
+
+## Microsoft Store installation
+
+The Store package wraps the verified x64 Windows runtime and registers Flixify in Start. The Windows runner tests installation and launch with a separate QA identity and a short-lived certificate trusted only in that test runner. Its install report is in `proof/store-install.json`.
+
+Reserve **Flixify Pro** in Microsoft Partner Center. Run the Windows workflow with the package name, publisher distinguished name, and publisher display name copied exactly from **Product identity**. The **Store Submission** artifact contains the MSIX to upload to Partner Center and its SHA-256 checksum. Microsoft signs the package when it passes Store certification and is published.
+
+After the Store listing is live, use the listing URL for the Windows install button on flixify.vip. The customer flow is **Open Microsoft Store → Install → Open Flixify Pro**. The Store listing shows the publisher.
 
 ## Smoke harness contract
 

@@ -1,9 +1,19 @@
-name: Windows native TEST package
+name: Windows native packages
 
 on:
   workflow_dispatch:
+    inputs:
+      store_package_name:
+        description: 'Package/Identity/Name from Microsoft Partner Center'
+        type: string
+      store_publisher:
+        description: 'Package/Identity/Publisher from Microsoft Partner Center'
+        type: string
+      store_publisher_display_name:
+        description: 'PublisherDisplayName from Microsoft Partner Center'
+        type: string
   push:
-    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103]
+    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-store-20261208]
     paths:
       - 'apps/windows-native/**'
       - '.github/workflows/build-windows-native.yml'
@@ -118,6 +128,50 @@ jobs:
             automaticRelease = $false
           } | ConvertTo-Json | Set-Content C:\flixify\output\proof\build-provenance.json -Encoding utf8
           if ((Get-PSDrive C).Free -lt 2GB) { throw 'Build exceeded reserved disk budget' }
+
+      - name: Package and verify Microsoft Store installation
+        if: github.ref_name == 'codex/windows-store-20261208' || inputs.store_package_name || inputs.store_publisher || inputs.store_publisher_display_name
+        env:
+          STORE_PACKAGE_NAME: ${{ inputs.store_package_name }}
+          STORE_PUBLISHER: ${{ inputs.store_publisher }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ inputs.store_publisher_display_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $identity = @($env:STORE_PACKAGE_NAME, $env:STORE_PUBLISHER, $env:STORE_PUBLISHER_DISPLAY_NAME) |
+            Where-Object { ![string]::IsNullOrWhiteSpace($_) }
+          if (@($identity).Count -notin @(0, 3)) { throw 'Supply all three Partner Center identity values together' }
+          $makeAppx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object { [Version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$makeAppx) { throw 'Windows SDK MakeAppx was not found' }
+          $signTool = Join-Path $makeAppx.DirectoryName 'signtool.exe'
+          if (!(Test-Path -LiteralPath $signTool)) { throw 'Windows SDK SignTool was not found' }
+          $common = @('C:\flixify\src\scripts\package_store_msix.py',
+                      '--packaged', 'C:\flixify\output',
+                      '--assets', 'C:\flixify\src\installer\store-assets',
+                      '--makeappx', $makeAppx.FullName)
+          $qa = 'C:\flixify\store-qa\Flixify-QA.msix'
+          python @common --qa --output $qa
+          if ($LASTEXITCODE -ne 0) { throw 'The QA MSIX could not be built' }
+          powershell.exe -NoProfile -File C:\flixify\src\scripts\verify_store_msix.ps1 -Package $qa -SignTool $signTool -ExpectedExecutable 'C:\flixify\output\portable\Flixify Pro.exe' -Report 'C:\flixify\output\proof\store-install.json'
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX install or application launch verification failed' }
+          if (@($identity).Count -eq 3) {
+            $version = (Get-Content C:\flixify\output\proof\artifact-report.json -Raw | ConvertFrom-Json).version
+            $candidate = "C:\flixify\store-submission\Flixify-Pro-Windows-$version-x64-Store.msix"
+            python @common --output $candidate "--name=$env:STORE_PACKAGE_NAME" "--publisher=$env:STORE_PUBLISHER" "--publisher-display-name=$env:STORE_PUBLISHER_DISPLAY_NAME"
+            if ($LASTEXITCODE -ne 0) { throw 'Store submission packaging failed' }
+            $checksum = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$checksum  $(Split-Path -Leaf $candidate)" | Set-Content C:\flixify\store-submission\SHA256SUMS.txt -Encoding ascii
+          }
+
+      - name: Upload Microsoft Store submission package
+        if: inputs.store_package_name && inputs.store_publisher && inputs.store_publisher_display_name
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Flixify-Pro-Windows-x64-Store-Submission-${{ github.sha }}
+          path: C:/flixify/store-submission/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Upload verified installer portable ZIP hashes and proof
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
