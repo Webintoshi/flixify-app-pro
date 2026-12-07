@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -82,7 +83,8 @@ def package_msix(packaged, assets, makeappx, output, identity):
             saved = ET.fromstring(package.read("AppxManifest.xml")).find(f"{{{FOUNDATION}}}Identity")
             if saved.attrib != manifest.getroot().find(f"{{{FOUNDATION}}}Identity").attrib:
                 raise ValueError("MSIX contents do not match the expected publisher, identity and version.")
-            if package.read(APP) != (runtime / APP).read_bytes() or "AppxSignature.p7x" in package.namelist():
+            # MakeAppx stores MSIX payload names as escaped package-part URIs.
+            if package.read(quote(APP)) != (runtime / APP).read_bytes() or "AppxSignature.p7x" in package.namelist():
                 raise ValueError("MSIX must contain the audited executable and be ready for Store signing.")
         candidate.replace(output)
     print(f"{sha256(output)}  {output.name}")
