@@ -13,22 +13,32 @@ Unicode true
 !ifndef UNINSTALL_MANIFEST
  !error "UNINSTALL_MANIFEST is required"
 !endif
-Name "Flixify Pro TEST ${APP_VERSION}"
+!ifdef SIGNER_THUMBPRINT
+ !define PRODUCT_NAME "Flixify Pro"
+ !define FILE_DESCRIPTION "Flixify Pro Windows installer"
+ !uninstfinalize '"${SIGN_TOOL}" sign /fd SHA256 /sha1 ${SIGNER_THUMBPRINT} /tr ${SIGN_TIMESTAMP_URL} /td SHA256 "%1"' = 0
+!else
+ !define PRODUCT_NAME "Flixify Pro TEST"
+ !define FILE_DESCRIPTION "Unsigned Flixify Pro TEST installer"
+!endif
+Name "${PRODUCT_NAME} ${APP_VERSION}"
 OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\Flixify Pro"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetOverwrite on
 VIProductVersion "${APP_VERSION}.0"
-VIAddVersionKey /LANG=1033 "ProductName" "Flixify Pro TEST"
+VIAddVersionKey /LANG=1033 "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=1033 "CompanyName" "Flixify"
-VIAddVersionKey /LANG=1033 "FileDescription" "Unsigned Flixify Pro TEST installer"
+VIAddVersionKey /LANG=1033 "FileDescription" "${FILE_DESCRIPTION}"
 VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
 !define MUI_ICON "..\resources\app.ico"
 !define MUI_UNICON "..\resources\app.ico"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "..\licenses\TEST-DISTRIBUTION.txt"
+!ifndef SIGNER_THUMBPRINT
+ !insertmacro MUI_PAGE_LICENSE "..\licenses\TEST-DISTRIBUTION.txt"
+!endif
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -119,7 +129,7 @@ Section "Flixify Pro" SEC_MAIN
  CreateDirectory "$DESKTOP"
  !insertmacro InstallAppShortcut "$SMPROGRAMS\Flixify Pro\Flixify Pro.lnk"
  !insertmacro InstallAppShortcut "$DESKTOP\Flixify Pro.lnk"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlixifyPro" "DisplayName" "Flixify Pro TEST"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlixifyPro" "DisplayName" "${PRODUCT_NAME}"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlixifyPro" "DisplayVersion" "${APP_VERSION}"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlixifyPro" "Publisher" "Flixify"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FlixifyPro" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'

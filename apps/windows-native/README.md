@@ -1,6 +1,6 @@
 # Flixify Pro for Windows
 
-Dedicated Qt Quick / native libVLC client for Windows 10 1809+ and Windows 11 x64. The initial distribution is an **unsigned TEST build**, with an installer for the current user and a portable diagnostic ZIP. No personal signing certificate or automatic public release is configured.
+Dedicated Qt Quick / native libVLC client for Windows 10 1809+ and Windows 11 x64. The installer runs for the current user. Release packaging supports a directly downloadable, Authenticode-signed EXE.
 
 The current provider-session API, viewer-device catalog/media requests, DPAPI session storage, source-scoped library and absolute expiry policies live in this client. The old `viewer-native-qt` client and its workflow remain separate.
 
@@ -27,7 +27,7 @@ For macOS development-only UI review, point `QT_ROOT` at a Qt 6.10+ desktop SDK 
 
 ## Package and evidence
 
-The `Windows native TEST package` GitHub workflow runs on `windows-2022` after a push to `codex/windows-native-20261101`, or manually. It uses pinned action commits, verified official archives, a neutral `C:/flixify` source/build path, two compile jobs, bounded downloads and disk checks. It never creates a GitHub release.
+The `Windows native EXE packages` GitHub workflow runs on `windows-2022` after a push to a configured build branch, or manually. It uses pinned action commits, verified official archives, a neutral `C:/flixify` source/build path, two compile jobs, bounded downloads and disk checks.
 
 Packaging deploys Qt/QML/compiler libraries, the full VLC plugin tree and upstream notices. `qt.conf` keeps Qt plugin discovery in the package; VLC loads only its bundled `libvlc.dll`, `libvlccore.dll` and `plugins/` tree. A separately installed VLC is unnecessary. Production binaries contain no bundled account or fixture switch; loopback fixtures belong to test executables.
 
@@ -46,9 +46,19 @@ VLC initialization, decoding controls, snapshots and disposal are serialized on 
 
 The player follows the native Mac control hierarchy: compact icon tools, bottom title, white timeline, two-second idle hide, audio/subtitle/episode/EPG panels, rate/aspect settings and fullscreen. Windows uses its own vector rendering and Segoe UI rather than Apple-specific system assets.
 
-The portable ZIP includes the same runtime and diagnostic screenshots/reports. Fixture media, test executables, temporary profiles and build caches are excluded. `verify_install.ps1` checks that the installer is unsigned and records that status honestly. Windows may show SmartScreen or unknown-publisher warnings; this project makes no warning-free claim.
+The unsigned test build includes a portable ZIP with the same runtime and diagnostic screenshots and reports. The package excludes fixture media, test executables, temporary profiles and build caches. `verify_install.ps1` records and checks the signing status for each distribution mode.
 
 The workflow fails when compilation, deployment, smoke evidence, dependencies, privacy checks, installer or hashes are incomplete. A failed run may upload diagnostic logs, but cannot upload a verified package artifact.
+
+## Direct Windows EXE release
+
+On the signing workstation, connect the publisher's publicly trusted Windows code-signing certificate through the provider's hardware token or signing service. Make the certificate and key provider accessible to SignTool from the current user's `Personal` certificate store. Locate the Windows SDK `signtool.exe` and identify the certificate using its thumbprint.
+
+Run the normal Windows package command with the same build, verified dependency and artwork paths plus `--signtool <path-to-signtool.exe>` and `--signing-thumbprint <certificate-thumbprint>`. The build signs the app, uninstaller and installer with SHA-256 and applies an RFC 3161 timestamp to each signature. Windows verifies the signatures against the selected certificate and exercises installation, launch, upgrade and removal before the package writes its release checksum.
+
+The release output is `Flixify-Pro-Windows-<version>-x64-Setup.exe`. Verify the installer on a clean Windows system with default certificate trust and compare its SHA-256 with `SHA256SUMS.txt` before replacing the download on `/indir`. SmartScreen may show a reputation prompt for a new download with a valid Authenticode signature.
+
+The dedicated signing QA branch uses an ephemeral certificate chain on its Windows runner. GitHub Actions retains the install and signature reports. The QA chain and installer stay on the runner.
 
 ## Smoke harness contract
 

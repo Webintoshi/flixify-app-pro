@@ -1,9 +1,9 @@
-name: Windows native TEST package
+name: Windows native EXE packages
 
 on:
   workflow_dispatch:
   push:
-    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103]
+    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-direct-exe-20261208]
     paths:
       - 'apps/windows-native/**'
       - '.github/workflows/build-windows-native.yml'
@@ -103,8 +103,40 @@ jobs:
       - name: Deployed UI media proof dependencies privacy installer and hashes
         run: |
           $env:PATH = "$env:QT_ROOT\bin;$env:PATH"
-          python C:\flixify\src\scripts\package_windows.py --source C:\flixify\src --build C:\flixify\build --output C:\flixify\output --qt "$env:QT_ROOT" --vlc "$env:FLIXIFY_VLC_ROOT" --dependencies "$env:FLIXIFY_DEPENDENCY_ROOT" --nsis "$env:NSIS_ROOT" --artwork C:\flixify\test-artwork
-          if ($LASTEXITCODE -ne 0) { throw 'Windows package or rendered verification failed' }
+          $signingQa = $env:GITHUB_REF_NAME -eq 'codex/windows-direct-exe-20261208'
+          $packageArgs = @('C:\flixify\src\scripts\package_windows.py', '--source', 'C:\flixify\src',
+            '--build', 'C:\flixify\build', '--output', 'C:\flixify\output', '--qt', $env:QT_ROOT,
+            '--vlc', $env:FLIXIFY_VLC_ROOT, '--dependencies', $env:FLIXIFY_DEPENDENCY_ROOT,
+            '--nsis', $env:NSIS_ROOT, '--artwork', 'C:\flixify\test-artwork')
+          $qaRoot = $null
+          $qaSigner = $null
+          try {
+            if ($signingQa) {
+              $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                Sort-Object { [Version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+              if (!$signTool) { throw 'Windows SDK SignTool was not found' }
+              # This temporary signing chain is trusted only in the disposable Windows QA runner.
+              $qaRoot = New-SelfSignedCertificate -Type Custom -Subject 'CN=Flixify Windows QA Root' `
+                -CertStoreLocation 'Cert:\CurrentUser\My' -KeyUsage CertSign,CRLSign `
+                -KeyExportPolicy NonExportable -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
+                -TextExtension @('2.5.29.19={critical}{text}ca=1&pathlength=0') -NotAfter (Get-Date).AddHours(4)
+              $rootFile = 'C:\flixify\signing-qa-root.cer'
+              Export-Certificate -Cert $qaRoot -FilePath $rootFile | Out-Null
+              Import-Certificate -FilePath $rootFile -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+              $qaSigner = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Flixify Windows Signing QA' `
+                -CertStoreLocation 'Cert:\CurrentUser\My' -Signer $qaRoot -KeyExportPolicy NonExportable `
+                -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddHours(3)
+              $packageArgs += @('--signing-qa', '--signtool', $signTool.FullName, '--signing-thumbprint', $qaSigner.Thumbprint)
+            }
+            python @packageArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Windows package or rendered verification failed' }
+          } finally {
+            if ($qaSigner) { Remove-Item "Cert:\CurrentUser\My\$($qaSigner.Thumbprint)" -DeleteKey }
+            if ($qaRoot) {
+              Remove-Item "Cert:\LocalMachine\Root\$($qaRoot.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\CurrentUser\My\$($qaRoot.Thumbprint)" -DeleteKey
+            }
+          }
           @{
             sourceCommit = '${{ github.sha }}'
             runnerImage = $env:ImageVersion
@@ -114,12 +146,13 @@ jobs:
             msvcToolset = $env:VCToolsVersion
             cmake = (& cmake --version | Select-Object -First 1)
             ninja = (& ninja --version)
-            distribution = 'unsigned TEST'
+            distribution = if ($signingQa) { 'signed QA' } else { 'unsigned TEST' }
             automaticRelease = $false
           } | ConvertTo-Json | Set-Content C:\flixify\output\proof\build-provenance.json -Encoding utf8
           if ((Get-PSDrive C).Free -lt 2GB) { throw 'Build exceeded reserved disk budget' }
 
       - name: Upload verified installer portable ZIP hashes and proof
+        if: github.ref_name != 'codex/windows-direct-exe-20261208'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Flixify-Pro-Windows-x64-TEST-${{ github.sha }}
@@ -131,6 +164,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+      - name: Upload direct EXE signing and install proof
+        if: github.ref_name == 'codex/windows-direct-exe-20261208'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Flixify-Pro-Windows-x64-Signing-QA-proof-${{ github.sha }}
+          path: C:/flixify/output/proof/**
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload failure diagnostics
         if: failure()

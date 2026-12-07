@@ -1,10 +1,36 @@
 param(
   [Parameter(Mandatory=$true)][string]$Installer,
   [Parameter(Mandatory=$true)][string]$Stage,
-  [Parameter(Mandatory=$true)][string]$Proof
+  [Parameter(Mandatory=$true)][string]$Proof,
+  [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$SigningThumbprint,
+  [string]$SignTool,
+  [switch]$SigningQa
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if (($SigningThumbprint -and !$SignTool) -or ($SigningQa -and !$SigningThumbprint)) {
+  throw 'A signed installation test requires the expected thumbprint and SignTool'
+}
+function Get-VerifiedSignature([string]$Path) {
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  $cert = $signature.SignerCertificate
+  if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or !$cert -or
+      $cert.Thumbprint -ne $SigningThumbprint -or !$signature.TimeStamperCertificate) {
+    throw "Missing or invalid timestamped publisher signature for $(Split-Path -Leaf $Path): $($signature.Status)"
+  }
+  $isQaIdentity = $cert.Subject -eq 'CN=Flixify Windows Signing QA'
+  if ($SigningQa.IsPresent -ne $isQaIdentity -or (!$SigningQa -and $cert.Subject -eq $cert.Issuer)) {
+    throw 'The code-signing certificate does not match this distribution mode'
+  }
+  & $SignTool verify /pa /all /tw $Path | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "SignTool could not verify $(Split-Path -Leaf $Path)" }
+  @{
+    status = 'Valid'
+    thumbprint = $cert.Thumbprint
+    publisher = $cert.Subject
+    timestamped = $true
+  }
+}
 $installRoot = 'C:\flixify\install-test'
 if (Test-Path $installRoot) { throw 'Install test directory must not already exist' }
 $desktopDirectory = [Environment]::GetFolderPath('DesktopDirectory')
@@ -16,8 +42,13 @@ foreach ($shortcut in @($desktopShortcut, $startMenuShortcut)) {
   if (Test-Path -LiteralPath $shortcut) { throw 'Shortcut verification requires an unused test desktop and Start Menu entry' }
 }
 $shell = New-Object -ComObject WScript.Shell
-$signature = Get-AuthenticodeSignature -FilePath $Installer
-if ($signature.Status -ne 'NotSigned') { throw "Unexpected installer signing status: $($signature.Status)" }
+$signatures = @{}
+if ($SigningThumbprint) {
+  $signatures.installer = Get-VerifiedSignature $Installer
+} else {
+  $signature = Get-AuthenticodeSignature -LiteralPath $Installer
+  if ($signature.Status -ne 'NotSigned') { throw "Unexpected installer signing status: $($signature.Status)" }
+}
 $process = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$installRoot") -PassThru -Wait
 if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
 $installedExe = Join-Path $installRoot 'Flixify Pro.exe'
@@ -25,6 +56,10 @@ if (!(Test-Path $installedExe)) { throw 'Installer did not install the applicati
 $expected = (Get-FileHash (Join-Path $Stage 'Flixify Pro.exe') -Algorithm SHA256).Hash
 $actual = (Get-FileHash $installedExe -Algorithm SHA256).Hash
 if ($expected -ne $actual) { throw 'Installed executable differs from staged executable' }
+if ($SigningThumbprint) {
+  $signatures.application = Get-VerifiedSignature $installedExe
+  $signatures.uninstaller = Get-VerifiedSignature (Join-Path $installRoot 'Uninstall.exe')
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -221,7 +256,8 @@ try {
 @{
   userDataPreservedAcrossUpgradeAndUninstall = $true
   passed = $true
-  installerSignature = 'NotSigned'
+  installerSignature = if ($SigningThumbprint) { 'Valid' } else { 'NotSigned' }
+  signatures = $signatures
   installScope = 'current user'
   installedExeMatchesStage = $true
   installedWindowStarted = $true

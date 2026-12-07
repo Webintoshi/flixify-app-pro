@@ -185,6 +185,27 @@ class PackagePolicyTests(unittest.TestCase):
             self.install_proof(root)
             self.assertTrue(policy.verify_install(root)['passed'])
 
+    def test_signed_installer_proof_requires_all_three_timestamps_and_expected_signer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            thumbprint = 'A' * 40
+            report = self.install_proof(root)
+            report['signatures'] = {
+                name: {'status': 'Valid', 'thumbprint': thumbprint, 'timestamped': True}
+                for name in ('installer', 'application', 'uninstaller')
+            }
+            proof = root / 'install-report.json'
+            proof.write_text(json.dumps(report))
+            self.assertTrue(policy.verify_install(root, signing_thumbprint=thumbprint)['passed'])
+            for name, defect in (('installer', {'status': 'NotSigned'}),
+                                 ('application', {'thumbprint': 'B' * 40}),
+                                 ('uninstaller', {'timestamped': False})):
+                with self.subTest(name=name):
+                    bad_signatures = {**report['signatures'], name: {**report['signatures'][name], **defect}}
+                    proof.write_text(json.dumps({**report, 'signatures': bad_signatures}))
+                    with self.assertRaisesRegex(ValueError, name):
+                        policy.verify_install(root, signing_thumbprint=thumbprint)
+
     def test_codec_fixture_hash_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -143,7 +143,7 @@ def verify_smoke(root):
     return proof
 
 
-def verify_install(root):
+def verify_install(root, *, signing_thumbprint=None):
     root = Path(root)
     proof = json.loads((root / 'install-report.json').read_text(encoding='utf-8-sig'))
     for key in ('passed', 'installedExeMatchesStage', 'installedWindowStarted',
@@ -153,6 +153,13 @@ def verify_install(root):
                 'ownedShortcutsRemovedOnUninstall', 'unrelatedDesktopShortcutPreserved'):
         if proof.get(key) is not True:
             raise ValueError('Install test did not verify ' + key)
+    if signing_thumbprint:
+        signatures = proof.get('signatures', {})
+        for name in ('installer', 'application', 'uninstaller'):
+            signature = signatures.get(name, {})
+            if (signature.get('status') != 'Valid' or signature.get('thumbprint') != signing_thumbprint
+                    or signature.get('timestamped') is not True):
+                raise ValueError('Install test did not verify the timestamped signature for ' + name)
     for name in ('installed-window-report.json', 'installed-window-upgrade-report.json'):
         window = json.loads((root / name).read_text(encoding='utf-8-sig'))
         if (any(window.get(key) is not True for key in ('passed', 'closePosted', 'exitedWithinTimeout'))
