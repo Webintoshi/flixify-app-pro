@@ -90,7 +90,8 @@ public:
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request, QIODevice *body) override {
         const auto url = request.url();
-        if (url.scheme() == "qrc" || url.scheme() == "file") return QNetworkAccessManager::createRequest(operation, request, body);
+        if (url.scheme() == "qrc" || url.scheme() == "file" || url.scheme() == "data")
+            return QNetworkAccessManager::createRequest(operation, request, body);
         static const QSet<QString> names{"movie-0.jpg","movie-1.jpg","movie-2.jpg","series.jpg","series-boroughs.jpg","series-mahsun.jpg"};
         const auto name = QFileInfo(url.path()).fileName();
         return new ArtworkReply(request, url.host() == "fixture.invalid" && names.contains(name) ? QDir(directory_).filePath(name) : QString(), this);
