@@ -41,7 +41,7 @@ ScrollView {
                     Layout.fillWidth: true
                 }
                 Text {
-                    text: "Kullanıcı kodu: •••• " + repository.codeSuffix
+                    text: "Bağlı hesap  •••• " + repository.codeSuffix
                     color: "#A7B0BE"
                     font.pixelSize: 14
                 }

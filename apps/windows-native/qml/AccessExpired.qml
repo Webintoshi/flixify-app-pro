@@ -24,7 +24,7 @@ Item {
                     id: details
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 20; spacing: 12
                     Text { visible: !!expired.account.packageTitle; text: expired.account.packageTitle || ""; color: "#F5F6F8"; font.pixelSize: 19; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                    Text { text: "Kullanıcı kodu: •••• " + repository.codeSuffix; color: "#A7B0BE"; font.pixelSize: 14 }
+                    Text { visible: !!repository.codeSuffix; text: "Bağlı hesap  •••• " + repository.codeSuffix; color: "#A7B0BE"; font.pixelSize: 14 }
                 }
             }
             RowLayout {
@@ -36,7 +36,7 @@ Item {
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter; spacing: 12
                 ActionButton { objectName: "expiredSupport"; text: "Destek"; quiet: true; onClicked: repository.openWebsite("support") }
-                ActionButton { objectName: "expiredLogout"; text: "Çıkış yap"; quiet: true; onClicked: repository.logout() }
+                ActionButton { objectName: "expiredLogout"; text: "Başka hesapla giriş yap"; quiet: true; onClicked: repository.logout() }
             }
             Item { Layout.preferredHeight: 40 }
         }

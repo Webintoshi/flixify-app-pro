@@ -16,19 +16,23 @@
 #include "player.h"
 #include "repository.h"
 #include "fake_vlc_runtime.h"
+#include "device_login_fixture.h"
 
 class BridgeFixture final:public QTcpServer {
 public:
     QList<QByteArray> requests;
     QList<QTcpSocket*> held;
     bool holdAccount=false;
+    bool issueDeviceSessions=true;
     BridgeFixture(){listen(QHostAddress::LocalHost);connect(this,&QTcpServer::newConnection,this,[this]{while(hasPendingConnections()){auto socket=nextPendingConnection();connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);connect(socket,&QTcpSocket::readyRead,socket,[this,socket]{auto bytes=socket->property("bytes").toByteArray()+socket->readAll();socket->setProperty("bytes",bytes);auto split=bytes.indexOf("\r\n\r\n");if(split<0||socket->property("answered").toBool())return;int size=0;for(const auto &line:bytes.left(split).split('\n'))if(line.toLower().startsWith("content-length:"))size=line.mid(15).trimmed().toInt();if(bytes.size()<split+4+size)return;socket->setProperty("answered",true);requests.append(bytes);const auto path=bytes.split(' ').value(1);socket->setProperty("path",path);if(path=="/me"&&holdAccount){held.append(socket);return;}respond(socket);});}});}
     QUrl base()const{return QUrl(QString("http://127.0.0.1:%1").arg(serverPort()));}
     void respond(QTcpSocket *socket,int status=200){
         auto path=socket->property("path").toByteArray();QJsonValue body=QJsonObject{};
         const auto expiry=QDateTime::currentDateTimeUtc().addSecs(3600).toString(Qt::ISODateWithMs);
         if(path=="/analytics/config")body=QJsonObject{{"schema",1},{"consentVersion",1},{"windows",QJsonObject{{"enabled",true},{"measurementId","G-FIXTURE1"}}}};
-        else if(path=="/auth/login-by-code")body=QJsonObject{{"accessToken","fixture-access"},{"refreshToken","fixture-refresh"},{"user",QJsonObject{{"id","fixture-account"},{"codeSuffix","TEST"}}}};
+        else if(path=="/auth/device/start" && issueDeviceSessions)body=DeviceLoginFixture::challenge();
+        else if(path=="/auth/device/token")body=DeviceLoginFixture::authorized(DeviceLoginFixture::session("fixture-account"));
+        else if(path=="/auth/device/ack")body=QJsonObject{{"status","complete"}};
         else if(path=="/me")body=QJsonObject{{"user",QJsonObject{{"id","fixture-account"},{"status","active"},{"hasAssignedLink",true},{"hasActiveSubscription",true},{"activePackage",QJsonObject{{"title","Fixture"},{"endsAt",expiry}}}}}};
         else if(path=="/me/provider-session")body=QJsonObject{{"accountId","fixture-account"},{"sourceVersion","fixture-v1"},{"providerOrigin",base().toString()},{"username","fixture-user"},{"password","fixture-secret"},{"expiresAt",expiry},{"moviePolicy","general-audience-only"}};
         else if(path=="/me/welcome-offer")body=QJsonObject{{"campaign","welcome-monthly-50-v1"},{"eligible",false},{"state","not_eligible"},{"offers",QJsonArray{}}};
@@ -50,6 +54,7 @@ private slots:
     void init(){FakeVlc::reset();}
     void accessPageQueuesPairingVisibilityWithoutBindingLoopsOrDuplicateStarts(){
         BridgeFixture server;QTemporaryDir storage;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;
+        server.issueDeviceSessions=false;
         DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);
         QSignalSpy warnings(&engine,&QQmlEngine::warnings);
         engine.load(QUrl("qrc:/qml/Root.qml"));QVERIFY(!engine.rootObjects().isEmpty());
@@ -66,27 +71,29 @@ private slots:
         QTest::qWait(50);QCOMPARE(starts(),1);
         QVERIFY(visibility.write(false));QTRY_VERIFY(repo.pairingStatus().isEmpty());
         QVERIFY(visibility.write(true));QTRY_COMPARE(repo.pairingStatus(),QString("error"));QCOMPARE(starts(),2);
-        QVERIFY(window->findChild<QObject*>("loginCode"));QVERIFY(window->findChild<QObject*>("loginAction"));QVERIFY(window->findChild<QObject*>("pairingRenew"));
+        QVERIFY(!window->findChild<QObject*>("loginCode"));
+        QVERIFY(window->findChild<QObject*>("emailLoginAction"));
+        QVERIFY(window->findChild<QObject*>("pairingRenew"));
         QVERIFY2(warnings.isEmpty(),"Production AccessPage must emit no QML runtime warnings");
         window->hide();
     }
     void userTapIncludesPreflightAndPlayerReturnRestoresActualRoute(){
         BridgeFixture server;QTemporaryDir storage;qint64 now=1000;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;options.analyticsClock=[&]{return now;};
-        DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.login("ABCDEFGHIJKLMNOP");QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);auto item=repo.items().first().toMap();repo.navigate("home");QTRY_VERIFY(!repo.busy());repo.setAnalyticsConsent(true);auto collector=repo.findChild<DesktopAnalytics*>();QVERIFY(collector);collector->flush();QTRY_COMPARE(collector->pendingCount(),0);
+        DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.startDeviceLogin();QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);auto item=repo.items().first().toMap();repo.navigate("home");QTRY_VERIFY(!repo.busy());repo.setAnalyticsConsent(true);auto collector=repo.findChild<DesktopAnalytics*>();QVERIFY(collector);collector->flush();QTRY_COMPARE(collector->pendingCount(),0);
         server.holdAccount=true;repo.playItem(item);QTRY_VERIFY(!server.held.isEmpty());QVERIFY(!player.active());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),1);QCOMPARE(server.count("video_start"),0);
         now=6500;server.releaseAccount();QTRY_VERIFY(player.hasCurrentVideoFrame());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("video_start"),1);for(const auto &event:server.events())if(event["name"]=="video_start")QCOMPARE(event["params"].toObject()["startup_ms"].toInteger(),5500LL);
         player.close();collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QStringList screens;for(const auto &event:server.events())if(event["name"]=="app_screen_view")screens.append(event["params"].toObject()["screen_name"].toString());QVERIFY(screens.size()>=3);QCOMPARE(screens.mid(screens.size()-2),QStringList({"player","home"}));player.releaseSurface(1);
     }
     void awaitingPreflightCannotReuseOldPlayerFramesOrNewConsent(){
-        BridgeFixture server;QTemporaryDir storage;qint64 now=1000;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;options.analyticsClock=[&]{return now;};DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.login("ABCDEFGHIJKLMNOP");QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);auto item=repo.items().first().toMap();repo.setAnalyticsConsent(true);auto collector=repo.findChild<DesktopAnalytics*>();repo.playItem(item);QTRY_VERIFY(player.hasCurrentVideoFrame());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("video_start"),1);
+        BridgeFixture server;QTemporaryDir storage;qint64 now=1000;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;options.analyticsClock=[&]{return now;};DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.startDeviceLogin();QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);auto item=repo.items().first().toMap();repo.setAnalyticsConsent(true);auto collector=repo.findChild<DesktopAnalytics*>();repo.playItem(item);QTRY_VERIFY(player.hasCurrentVideoFrame());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("video_start"),1);
         now=2000;server.holdAccount=true;repo.playItem(item);QTRY_VERIFY(!server.held.isEmpty());QTest::qWait(350);collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),2);QCOMPARE(server.count("video_start"),1);
         repo.setAnalyticsConsent(false);repo.setAnalyticsConsent(true);now=9000;server.releaseAccount();QTRY_VERIFY(player.hasCurrentVideoFrame());QTest::qWait(300);collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),2);QCOMPARE(server.count("video_start"),1);player.close();player.releaseSurface(1);
     }
     void forcedConsentMeasuresPlaybackStartedBeforeHeldPreflightReturns(){
-        BridgeFixture server;QTemporaryDir storage;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.login("ABCDEFGHIJKLMNOP");QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());QCOMPARE(repo.analyticsChoice(),QString("accepted"));QVERIFY(!repo.analyticsPromptVisible());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);server.holdAccount=true;repo.playItem(repo.items().first().toMap());QTRY_VERIFY(!server.held.isEmpty());auto collector=repo.findChild<DesktopAnalytics*>();collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),1);server.releaseAccount();QTRY_VERIFY(player.hasCurrentVideoFrame());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("video_start"),1);player.close();player.releaseSurface(1);
+        BridgeFixture server;QTemporaryDir storage;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);player.setSurface(1);repo.startDeviceLogin();QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());QCOMPARE(repo.analyticsChoice(),QString("accepted"));QVERIFY(!repo.analyticsPromptVisible());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);server.holdAccount=true;repo.playItem(repo.items().first().toMap());QTRY_VERIFY(!server.held.isEmpty());auto collector=repo.findChild<DesktopAnalytics*>();collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),1);server.releaseAccount();QTRY_VERIFY(player.hasCurrentVideoFrame());collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("video_start"),1);player.close();player.releaseSurface(1);
     }
     void failedAccountPreflightReportsErrorAndEndWithoutStart(){
-        BridgeFixture server;QTemporaryDir storage;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);repo.login("ABCDEFGHIJKLMNOP");QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);repo.setAnalyticsConsent(true);server.holdAccount=true;repo.playItem(repo.items().first().toMap());QTRY_VERIFY(!server.held.isEmpty());server.releaseAccount(500);QTRY_VERIFY(!repo.busy());auto collector=repo.findChild<DesktopAnalytics*>();collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),1);QCOMPARE(server.count("playback_error"),1);QCOMPARE(server.count("playback_end"),1);QCOMPARE(server.count("video_start"),0);QVERIFY(!player.active());
+        BridgeFixture server;QTemporaryDir storage;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=storage.path();options.allowLoopbackForTests=true;DesktopRepository repo(options);DesktopPlayer player;QQmlApplicationEngine engine;installDesktop(engine,repo,player);repo.startDeviceLogin();QTRY_VERIFY(repo.analyticsAvailable()&&!repo.scope().isEmpty()&&!repo.busy());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);repo.setAnalyticsConsent(true);server.holdAccount=true;repo.playItem(repo.items().first().toMap());QTRY_VERIFY(!server.held.isEmpty());server.releaseAccount(500);QTRY_VERIFY(!repo.busy());auto collector=repo.findChild<DesktopAnalytics*>();collector->flush();QTRY_COMPARE(collector->pendingCount(),0);QCOMPARE(server.count("playback_request"),1);QCOMPARE(server.count("playback_error"),1);QCOMPARE(server.count("playback_end"),1);QCOMPARE(server.count("video_start"),0);QVERIFY(!player.active());
     }
 };
 QTEST_MAIN(BridgeTest)

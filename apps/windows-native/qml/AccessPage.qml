@@ -13,14 +13,8 @@ Item {
         let amount = dual ? offer.dualPriceMinor : offer.singlePriceMinor;
         return amount > 0 ? Number(amount / 100).toLocaleCurrencyString(Qt.locale("tr_TR"), "₺") : "";
     }
-    function submit() {
-        if (repository.busy || code.text.trim().length !== 16)
-            return;
-        let value = code.text.trim();
-        code.clear();
-        repository.login(value);
-    }
-    property bool qrSurfaceVisible: Qt.application.state === Qt.ApplicationActive && visible && !repository.bootstrapping && !repository.authenticated && !repository.welcomeVisible
+    property bool qrSurfaceVisible: (Qt.application.state === Qt.ApplicationActive || repository.emailLoginPending) &&
+                                    visible && !repository.bootstrapping && !repository.authenticated && !repository.welcomeVisible
     property bool qrLifecycleReady: false
     property bool qrLifecycleActive: false
     function reconcileQrSurface() {
@@ -50,17 +44,16 @@ Item {
     function pairingMessage() {
         switch (repository.pairingStatus) {
         case "starting": return "QR hazırlanıyor…";
-        case "pending": return "Telefonundan QR’ı okut, eşleşen kodu kontrol edip onayla.";
+        case "pending": return "QR’ı telefonunla okut. Telefonda görünen Flixify hesabını kontrol edip onayla.";
         case "retrying": return "Bağlantı yeniden deneniyor…";
         case "delivery": return "Onayın sonucu kontrol ediliyor…";
         case "denied": return "Telefonundan girişe izin verilmedi.";
         case "expired": return "QR’ın süresi doldu. Yeni QR oluşturabilirsin.";
         case "cancelled": return "QR girişi iptal edildi.";
-        case "error": return "QR hazırlanamadı. Yeniden dene veya kullanıcı kodunla giriş yap.";
         case "authorized": return "Giriş onaylandı. Hesabın yükleniyor…";
         case "bootstrap_error": return "Giriş kaydedildi. Hesap bilgilerini yeniden yükleyebilirsin.";
         case "complete": return "Bu QR tamamlandı. Hesabın açılmadıysa yeni QR oluşturabilirsin.";
-        default: return "QR girişini başlat veya kullanıcı kodunla devam et.";
+        default: return "";
         }
     }
     ScrollView {
@@ -139,6 +132,7 @@ Item {
                     }
                     Text {
                         text: access.pairingMessage()
+                        visible: !!text
                         color: "#A7B0BE"
                         font.pixelSize: 14
                         horizontalAlignment: Text.AlignHCenter
@@ -159,14 +153,14 @@ Item {
                             text: repository.pairingCode ? "QR’ı yenile" : "QR ile giriş yap"
                             visible: !repository.authenticated
                             enabled: repository.pairingStatus !== "starting"
-                            onClicked: { code.clear(); access.startPairing(); }
+                            onClicked: access.startPairing()
                         }
                         ActionButton {
                             objectName: "pairingCancel"
-                            visible: !!repository.pairingCode
+                            visible: !!repository.pairingCode && !repository.emailLoginPending
                             text: "İptal"
                             quiet: true
-                            onClicked: { access.cancelPairing(); code.forceActiveFocus(); }
+                            onClicked: { access.cancelPairing(); emailLogin.forceActiveFocus(); }
                         }
                     }
                 }
@@ -175,64 +169,43 @@ Item {
                     Layout.alignment: Qt.AlignTop
                     spacing: 22
                     Text {
-                        text: "Kullanıcı kodunla giriş yap"
+                        text: "E-posta ile giriş"
                         color: "#F5F6F8"
                         font.pixelSize: 21
                         font.weight: Font.Bold
                         Layout.alignment: Qt.AlignHCenter
                     }
                     Text {
-                        text: "Mevcut 16 karakterli kullanıcı kodunla devam et."
+                        text: repository.emailLoginPending
+                              ? "Tarayıcıda e-posta adresini doğrula ve bu bilgisayarda girişe izin ver."
+                              : "Flixify hesabına bağlı e-posta adresinle devam et."
                         color: "#A7B0BE"
                         font.pixelSize: 14
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 9
-                        Text { text: "Kullanıcı kodu"; color: "#A7B0BE"; font.pixelSize: 13 }
-                        TextField {
-                            id: code
-                            objectName: "loginCode"
-                            Layout.fillWidth: true
-                            implicitHeight: 62
-                            placeholderText: "16 karakterli kodun"
-                            echoMode: TextInput.Password
-                            passwordCharacter: "•"
-                            maximumLength: 16
-                            color: "#F5F6F8"
-                            placeholderTextColor: "#8590A0"
-                            font.family: "Consolas"
-                            font.pixelSize: 22
-                            padding: 18
-                            selectByMouse: true
-                            enabled: !repository.busy && !repository.authenticated
-                            Accessible.name: "16 karakterli kullanıcı kodu"
-                            background: Rectangle {
-                                color: "#13171E"
-                                radius: 10
-                                border.color: code.activeFocus ? "#F5F6F8" : "#343D4B"
-                                border.width: code.activeFocus ? 2 : 1
-                            }
-                            onTextEdited: { if (text.length > 0) access.cancelPairing(); }
-                            onAccepted: access.submit()
-                            Component.onCompleted: forceActiveFocus()
-                        }
-                    }
                     ActionButton {
-                        objectName: "loginAction"
-                        text: repository.busy ? "Giriş yapılıyor…" : "Giriş yap"
+                        id: emailLogin
+                        objectName: "emailLoginAction"
+                        text: repository.emailLoginPending ? "Tarayıcıda giriş bekleniyor…" : "E-posta ile giriş yap"
                         prominent: true
                         Layout.fillWidth: true
                         implicitHeight: 48
-                        enabled: !repository.authenticated && !repository.busy && code.text.trim().length === 16
-                        onClicked: access.submit()
+                        enabled: !repository.authenticated && !repository.busy && !repository.emailLoginPending
+                        onClicked: repository.startEmailLogin()
+                    }
+                    ActionButton {
+                        text: "İptal"
+                        quiet: true
+                        visible: repository.emailLoginPending
+                        Layout.alignment: Qt.AlignHCenter
+                        onClicked: { access.cancelPairing(); emailLogin.forceActiveFocus(); }
                     }
                     ActionButton {
                         text: "Hesap oluştur"
                         quiet: true
+                        visible: !repository.emailLoginPending
                         Layout.alignment: Qt.AlignHCenter
                         onClicked: repository.openWebsite("register")
                     }

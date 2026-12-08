@@ -3,7 +3,7 @@ name: Windows native EXE packages
 on:
   workflow_dispatch:
   push:
-    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-direct-exe-20261208]
+    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-direct-exe-20261208, codex/windows-email-login-20261208]
     paths:
       - 'apps/windows-native/**'
       - '.github/workflows/build-windows-native.yml'

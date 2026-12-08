@@ -71,7 +71,7 @@ public:
     QHash<QString,quint64> catalogAnalyticsEpoch;
     QString pairRequestID, pairProof, pairCode, pairQr, pairState;
     quint64 pairEpoch=0;
-    bool pairAdopted=false;
+    bool pairAdopted=false, pairInBrowser=false;
     int pairRemaining=180, pairInterval=2, pairAckAttempts=0;
     QElapsedTimer pairClock;
     qint64 pairStartedAt=0;
@@ -88,7 +88,9 @@ public:
         analytics=std::make_unique<DesktopAnalytics>(AnalyticsOptions{options.apiBase,(options.storageDirectory.isEmpty()?defaultStorage():options.storageDirectory)+"/analytics.ini",options.allowLoopbackForTests},owner);
         QObject::connect(analytics.get(),&DesktopAnalytics::stateChanged,q,[this]{const auto ticket=analyticsEpoch;QTimer::singleShot(0,q,[this,ticket]{if(ticket==analyticsEpoch)screen(analyticsPlayerVisible?"player":currentRoute);});emit q->stateChanged();});
         QTimer::singleShot(0,q,[this]{analytics->reloadConfiguration();});
-        pairPollTimer.setSingleShot(true);pairAckTimer.setSingleShot(true);
+        pairPollTimer.setSingleShot(true);
+        pairPollTimer.setTimerType(Qt::PreciseTimer);
+        pairAckTimer.setSingleShot(true);
         QObject::connect(&pairPollTimer,&QTimer::timeout,q,[this]{pollPairing();});
         QObject::connect(&pairAckTimer,&QTimer::timeout,q,[this]{ackPairing();});
         QObject::connect(&pairCountdownTimer,&QTimer::timeout,q,[this]{
@@ -99,7 +101,15 @@ public:
         });
         pairCountdownTimer.setInterval(250);
         if(auto *application=qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
-            QObject::connect(application,&QGuiApplication::applicationStateChanged,q,[this](Qt::ApplicationState state){if(state!=Qt::ApplicationActive&&!pairAdopted){cancelPairing();changed();}else if(state==Qt::ApplicationActive&&session.valid()&&!refreshing&&!working){refreshAccount(false);}});
+            QObject::connect(application, &QGuiApplication::applicationStateChanged, q, [this](Qt::ApplicationState state) {
+                if (state != Qt::ApplicationActive && !pairAdopted && !pairInBrowser) {
+                    cancelPairing();
+                    changed();
+                } else if (state == Qt::ApplicationActive && session.valid() && !refreshing && !working &&
+                           pairState != "bootstrap_error") {
+                    refreshAccount(false);
+                }
+            });
         queryTimer.setSingleShot(true);queryTimer.setInterval(90);QObject::connect(&queryTimer,&QTimer::timeout,q,[this]{rebuild();});
         QObject::connect(&expiryTimer,&QTimer::timeout,q,[this]{if(deadline&&deadline<=now())revoke();});expiryTimer.start(250);
         QObject::connect(&refreshTimer,&QTimer::timeout,q,[this]{if(session.valid()&&!refreshing&&!working)refreshAccount(false);});refreshTimer.start(60000);
@@ -131,6 +141,7 @@ public:
         reply->setReadBufferSize(1024);QObject::connect(reply,&QNetworkReply::readyRead,reply,[reply]{reply->readAll();});QObject::connect(reply,&QNetworkReply::finished,reply,&QObject::deleteLater);
     }
     void cancelPairing(bool force=false){
+        pairInBrowser = false;
         if(pairAdopted&&!force){pairCode.clear();pairQr.clear();return;}
         const auto id=pairRequestID,proof=pairProof;const bool adopted=pairAdopted;
         ++pairEpoch;pairPollTimer.stop();pairCountdownTimer.stop();pairAckTimer.stop();
@@ -140,12 +151,23 @@ public:
     }
     QJsonObject pairingBody() const {return {{"requestId",pairRequestID},{"deviceSecret",pairProof}};}
     qint64 pairElapsed() const {return options.deviceLoginClock?options.deviceLoginClock()-pairStartedAt:pairClock.elapsed();}
-    void pairingError(){const auto message=QString::fromUtf8("QR girişi tamamlanamadı. Yeniden dene veya kullanıcı kodunla giriş yap.");cancelPairing();pairState="error";fail(message);}
-    bool pairingIsActive() const {return !qobject_cast<QGuiApplication*>(QCoreApplication::instance())||QGuiApplication::applicationState()==Qt::ApplicationActive;}
-    void beginPairing(){
+    void pairingError(){
+        cancelPairing();
+        pairState = "error";
+        fail(QString::fromUtf8("Giriş bağlantısı kurulamadı. Yeniden dene."));
+    }
+    bool pairingIsActive() const {
+        return pairInBrowser || !qobject_cast<QGuiApplication *>(QCoreApplication::instance()) ||
+               QGuiApplication::applicationState() == Qt::ApplicationActive;
+    }
+    void beginPairing(bool inBrowser = false){
+        if(session.valid() || working || (inBrowser && pairInBrowser))return;
+        const bool retryingPairing = pairState == "error";
+        cancelPairing();
+        pairInBrowser = inBrowser;
         if(!pairingIsActive()){cancelPairing();pairState="paused";changed();return;}
-        if(session.valid()||working)return;
-        cancelPairing();pairState="starting";failure.clear();const auto epoch=pairEpoch,auth=authGeneration;
+        if (retryingPairing || inBrowser) failure.clear();
+        pairState="starting";const auto epoch=pairEpoch,auth=authGeneration;
         QJsonObject body{{"platform","windows"},{"deviceName","Flixify Windows"}};const auto installation=vault.installationID();if(!installation.isEmpty())body["installationId"]=installation;
         changed();pairingRequest("/auth/device/start",body,epoch,[this,epoch,auth](int status,QJsonDocument doc){
             if(epoch!=pairEpoch||auth!=authGeneration||session.valid())return;
@@ -154,13 +176,25 @@ public:
             if(status!=200||QUuid(id).isNull()||!QRegularExpression("^[A-Za-z0-9_-]{43}$").match(proof).hasMatch()){pairingError();return;}
             pairRequestID=id;pairProof=proof;
             const auto code=raw["userCode"].toString(),encoded=raw["qrPngBase64"].toString();
-            if(!QRegularExpression("^[A-Z]{4}-[A-Z]{4}$").match(code).hasMatch()||raw["verificationUri"].toString()!="https://flixify.vip/cihaz"||raw["verificationUriComplete"].toString()!="https://flixify.vip/cihaz?code="+code||encoded.size()>350000||raw["expiresInSeconds"].toInt()!=180||!date(raw["expiresAt"])||raw["intervalSeconds"].toInt()<2||raw["intervalSeconds"].toInt()>60){pairingError();return;}
+            if(!QRegularExpression("^[A-HJ-NP-Z]{4}-[A-HJ-NP-Z]{4}$").match(code).hasMatch()||raw["verificationUri"].toString()!="https://flixify.vip/cihaz"||raw["verificationUriComplete"].toString()!="https://flixify.vip/cihaz?code="+code||encoded.size()>350000||raw["expiresInSeconds"].toInt()!=180||!date(raw["expiresAt"])||raw["intervalSeconds"].toInt()<2||raw["intervalSeconds"].toInt()>60){pairingError();return;}
             auto decoded=QByteArray::fromBase64Encoding(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
             if(!decoded||decoded.decoded.size()>256*1024||!decoded.decoded.startsWith(QByteArray::fromHex("89504e470d0a1a0a"))){pairingError();return;}
             QBuffer buffer(&decoded.decoded);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer,"PNG");const auto size=reader.size();
             if(size.width()<=0||size.width()>1024||size.width()!=size.height()||reader.read().isNull()){pairingError();return;}
             pairCode=code;pairQr="data:image/png;base64,"+QString::fromLatin1(decoded.decoded.toBase64());pairState="pending";
-            pairClock.start();pairStartedAt=options.deviceLoginClock?options.deviceLoginClock():0;pairRemaining=180;pairInterval=raw["intervalSeconds"].toInt();pairCountdownTimer.start();pairPollTimer.start(pairInterval*1000);changed();
+            pairClock.start();pairStartedAt=options.deviceLoginClock?options.deviceLoginClock():0;pairRemaining=180;pairInterval=raw["intervalSeconds"].toInt();pairCountdownTimer.start();pairPollTimer.start(pairInterval*1000);
+            if (pairInBrowser) {
+                QUrl url(QStringLiteral("https://flixify.vip/giris-yap"));
+                QUrlQuery query;
+                query.addQueryItem(QStringLiteral("device_code"), code);
+                url.setQuery(query);
+                if (!QDesktopServices::openUrl(url)) {
+                    pairInBrowser = false;
+                    fail(QString::fromUtf8("Tarayıcı açılamadı. QR kodu okutabilir veya yeniden deneyebilirsin."));
+                    return;
+                }
+            }
+            changed();
         });
     }
     void pollPairing(){
@@ -182,12 +216,12 @@ public:
                 if(epoch!=pairEpoch||auth!=authGeneration||session.valid()||pairAdopted)return;
                 if(!DeviceLoginLifetime::canPoll(pairElapsed())){cancelPairing();pairState="expired";changed();return;}
                 if(!vault.save(incoming)){pairingError();return;}
-                session=incoming;pairAdopted=true;pairState="authorized";pairCode.clear();pairQr.clear();pairPollTimer.stop();pairCountdownTimer.stop();
-                analyticsSession();ackPairing();refreshAccount(true,[this,epoch](bool ok){if(epoch==pairEpoch&&pairAdopted){pairState=ok?"complete":"bootstrap_error";changed();}});changed();return;
+                session=incoming;pairAdopted=true;pairInBrowser=false;pairState="authorized";pairCode.clear();pairQr.clear();pairPollTimer.stop();pairCountdownTimer.stop();
+                ackPairing();refreshAccount(true,[this,epoch](bool ok){if(epoch==pairEpoch&&pairAdopted){pairState=ok?"complete":"bootstrap_error";changed();}});changed();return;
             }
             if(raw.contains("session")){pairingError();return;}
             if(QStringList{"denied","cancelled","expired","complete"}.contains(state)){
-                pairPollTimer.stop();pairCountdownTimer.stop();pairRequestID.clear();pairProof.clear();pairCode.clear();pairQr.clear();pairState=state;changed();return;
+                pairPollTimer.stop();pairCountdownTimer.stop();pairRequestID.clear();pairProof.clear();pairCode.clear();pairQr.clear();pairInBrowser=false;pairState=state;changed();return;
             }
             if(state!="pending"&&state!="slow_down"){pairingError();return;}
             pairState=pairRemaining==0?"delivery":"pending";pairPollTimer.start(pairInterval*1000);changed();
@@ -274,10 +308,24 @@ public:
     bool installWelcome(const QJsonObject &raw){auto state=raw["state"].toString();if(raw["campaign"].toString()!="welcome-monthly-50-v1"||!raw["eligible"].isBool()||!QStringList{"pending","dismissed","not_eligible","redeemed"}.contains(state))return false;bool eligible=raw["eligible"].toBool();if(eligible!=(state=="pending"||state=="dismissed")||!raw["offers"].isArray()||raw["offers"].toArray().size()!=(eligible?2:0))return false;QSet<int> users;for(const auto&v:raw["offers"].toArray()){auto o=v.toObject();int u=o["users"].toInt();if(!o["users"].isDouble()||!QList<int>{1,2}.contains(u)||users.contains(u)||o["id"].toString()!="welcome-monthly-50-v1"||o["currency"].toString()!="try"||o["durationMonths"].toInt()!=1||o["amountMinor"].toInt()!=(u==1?12500:19950)||o["regularAmountMinor"].toInt()!=(u==1?25000:39900)||o["packageSlug"].toString()!=(u==1?"1-ay":"1-ay-2-kullanici"))return false;users.insert(u);}auto counts=raw["catalogue"].toObject();if(eligible&&counts.isEmpty())return false;QVariantMap next{{"state",state},{"eligible",eligible},{"showPrompt",eligible&&state=="pending"},{"singlePriceMinor",12500},{"dualPriceMinor",19950}};for(auto field:QStringList{"movies","live","series"}){auto v=counts[field];if(eligible&&(!v.isDouble()||v.toDouble()!=std::floor(v.toDouble())||v.toDouble()<0||v.toDouble()>1000000))return false;next[field]=v.toInt();}offer=next;return true;}
     void refreshAccount(bool withWelcome,Done complete={}){
         if(!session.valid()){boot=false;working=false;changed();if(complete)complete(false);return;}refreshing=true;const auto auth=authGeneration;const auto ticket=++accountFlight;
-        api("/me","GET",{},[this,withWelcome,complete,auth,ticket](int status,QJsonDocument doc){if(ticket!=accountFlight||auth!=authGeneration)return;auto user=doc.object()["user"].toObject();if(status!=200||user["id"].toString()!=session.accountID||!user["hasAssignedLink"].isBool()||!user["hasActiveSubscription"].isBool()){refreshing=false;boot=false;working=false;if(status==200)revoke();fail();if(complete)complete(false);return;}installTrialCountdown(doc.object()["trialCountdown"]);auto package=user["activePackage"].toObject();auto title=Catalog::clean(package["title"],256);auto end=date(package["endsAt"]);bool blocked=user["status"].toString()=="blocked",eligible=!blocked&&user["hasAssignedLink"].toBool()&&user["hasActiveSubscription"].toBool()&&end>now();
+        api("/me","GET",{},[this,withWelcome,complete,auth,ticket](int status,QJsonDocument doc){
+            if(ticket!=accountFlight||auth!=authGeneration)return;
+            const auto user=doc.object()["user"].toObject();
+            const auto accountId=user["id"].toString();
+            if (status == 200 && !accountId.isEmpty() && accountId != session.accountID) {
+                q->logout();
+                fail(QString::fromUtf8("Bağlanan hesap doğrulanamadı. E-posta ile yeniden giriş yap."));
+                return;
+            }
+            if(status!=200||accountId.isEmpty()||!user["hasAssignedLink"].isBool()||!user["hasActiveSubscription"].isBool()){refreshing=false;boot=false;working=false;if(status==200)revoke();fail();if(complete)complete(false);return;}
+            if (pairState == "authorized") {
+                analyticsSession();
+                screen(currentRoute);
+            }
+            installTrialCountdown(doc.object()["trialCountdown"]);auto package=user["activePackage"].toObject();auto title=Catalog::clean(package["title"],256);auto end=date(package["endsAt"]);bool blocked=user["status"].toString()=="blocked",eligible=!blocked&&user["hasAssignedLink"].toBool()&&user["hasActiveSubscription"].toBool()&&end>now();
             currentAccount={{"packageTitle",title},{"canPlay",false},{"trial",title==QString::fromUtf8("3 Saat Deneme")||title==QString::fromUtf8("24 Saat Test")},{"expiresAt",end},{"message",eligible?QString::fromUtf8("İzleme erişimin açık."):blocked?QString::fromUtf8("Hesabın için destek ekibimizle iletişime geç."):!user["hasAssignedLink"].toBool()?QString::fromUtf8("İçerik bağlantın henüz hazır değil."):QString::fromUtf8("Aktif izleme erişimin bulunmuyor.")}};
             auto finish=[this,withWelcome,complete,auth,ticket](bool access){if(auth!=authGeneration||ticket!=accountFlight)return;currentAccount["canPlay"]=access;if(access)currentAccount["expiresAt"]=deadline;auto done=[this,complete,ticket]{if(ticket!=accountFlight)return;refreshing=false;working=false;boot=false;failure.clear();changed();if(!currentScope.isEmpty()){loadLibrary(false);loadRoute(false);}if(complete)complete(true);};if(withWelcome)api("/me/welcome-offer","GET",{},[this,done,ticket,complete](int status,QJsonDocument doc){if(ticket!=accountFlight)return;if(status!=200||!installWelcome(doc.object())){if(pairAdopted){refreshing=false;working=false;boot=false;fail(QString::fromUtf8("Hesap bilgileri yüklenemedi. Yeniden dene."));if(complete)complete(false);return;}if(status==200)fail(QString::fromUtf8("Karşılama bilgileri doğrulanamadı."));}done();});else done();};
-            if(!eligible){revoke();finish(false);return;}api("/me/provider-session","GET",{},[this,finish,ticket,complete](int status,QJsonDocument doc){if(ticket!=accountFlight)return;bool valid=status==200&&installProvider(doc.object());if(pairAdopted&&!valid&&status!=403){refreshing=false;working=false;boot=false;fail(QString::fromUtf8("Hesap bilgileri yüklenemedi. Yeniden dene."));if(complete)complete(false);return;}if(!valid)revoke();finish(valid);});
+            if(!eligible){revoke();finish(false);return;}api("/me/provider-session","GET",{},[this,finish,ticket,complete](int status,QJsonDocument doc){if(ticket!=accountFlight)return;bool valid=status==200&&installProvider(doc.object());if(!valid)revoke();if(pairState=="authorized"&&!valid&&status!=403){refreshing=false;working=false;boot=false;fail(QString::fromUtf8("Hesap bilgileri yüklenemedi. Yeniden dene."));if(complete)complete(false);return;}finish(valid);});
         });
     }
     void providerRequest(QString action,QString id,Reply callback){auto scope=currentScope;auto generation=sourceGeneration;if(!sourceValid(scope,generation)){callback(403,{});return;}static const QSet<QString> actions{"get_vod_categories","get_vod_streams","get_series_categories","get_series","get_live_categories","get_live_streams","get_series_info","get_short_epg"};if(!actions.contains(action)){callback(0,{});return;}QUrl u(providerOrigin+"/player_api.php");QByteArray encodedQuery="username="+QUrl::toPercentEncoding(username)+"&password="+QUrl::toPercentEncoding(password)+"&action="+QUrl::toPercentEncoding(action);if(!id.isEmpty()){if(Catalog::id(id).isEmpty()){callback(0,{});return;}encodedQuery+="&"+QByteArray(action=="get_series_info"?"series_id":"stream_id")+"="+QUrl::toPercentEncoding(id);}if(action=="get_short_epg")encodedQuery+="&limit=24";u.setQuery(QString::fromLatin1(encodedQuery),QUrl::StrictMode);request(u,"GET",{},{},[this,scope,generation,callback](int status,QJsonDocument doc){if(!sourceValid(scope,generation))return;if(status==401||status==403){revoke();callback(403,{});return;}callback(status,doc);},scope);}
@@ -424,6 +472,7 @@ QString DesktopRepository::pairingCode()const{return d->pairCode;}
 QString DesktopRepository::pairingQrSource()const{return d->pairQr;}
 QString DesktopRepository::pairingStatus()const{return d->pairState;}
 int DesktopRepository::pairingRemaining()const{return d->pairRemaining;}
+bool DesktopRepository::emailLoginPending() const { return d->pairInBrowser; }
 qint64 DesktopRepository::trialRemainingSeconds()const{return d->trialClock.remainingSeconds(d->trialNow());}
 QString DesktopRepository::trialCountdownStatus()const{
     using Status=TrialCountdownClock::Status;
@@ -444,9 +493,9 @@ QString DesktopRepository::trialCountdownText()const{
     }
 }
 void DesktopRepository::startDeviceLogin(){d->beginPairing();}
+void DesktopRepository::startEmailLogin(){d->beginPairing(true);}
 void DesktopRepository::cancelDeviceLogin(){d->cancelPairing();d->changed();}
 void DesktopRepository::retryDeviceBootstrap(){if(d->session.valid()&&!d->refreshing){d->failure.clear();d->pairState="authorized";const auto epoch=d->pairEpoch;d->refreshAccount(true,[this,epoch](bool ok){if(epoch==d->pairEpoch&&d->pairAdopted){d->pairState=ok?"complete":"bootstrap_error";d->changed();}});d->changed();}}
-void DesktopRepository::login(QString code){d->cancelPairing();code=code.trimmed().toUpper();if(!QRegularExpression("^[A-Z0-9]{16}$").match(code).hasMatch()){d->fail(QString::fromUtf8("16 karakterli giriş kodunu kontrol et."));return;}logout();d->boot=false;d->working=true;d->failure.clear();d->changed();auto installation=d->vault.installationID();if(installation.isEmpty()){d->working=false;d->fail(QString::fromUtf8("Güvenli oturum kaydı oluşturulamadı."));return;}const auto analyticsTicket=d->analyticsEpoch;d->request(d->options.apiBase.resolved(QUrl("/auth/login-by-code")),"POST",{{"code",code},{"deviceName","Flixify Windows"},{"platform","windows"},{"installationId",installation}},{},[this,analyticsTicket](int status,QJsonDocument doc){auto session=tokens(doc.object());if(status!=200||!session.valid()){d->working=false;d->fail(status==401?QString::fromUtf8("Giriş kodun doğrulanamadı."):QString::fromUtf8("Giriş tamamlanamadı. Yeniden dene."));return;}if(!d->vault.save(session)){d->working=false;d->fail(QString::fromUtf8("Güvenli oturum kaydı oluşturulamadı."));return;}d->session=session;d->analyticsSession();recordAnalytics("login",{{"method","code"}},analyticsTicket);d->screen("home");d->refreshAccount(true);});}
 void DesktopRepository::logout(){d->cancelPairing(true);d->failPlaybackMeasurement(d->analyticsPendingAttempt,d->analyticsPendingEpoch,"canceled");d->analyticsPlayerVisible=false;if(d->session.valid())d->analytics->recordLogoutAndDetach();d->analyticsEpoch++;d->authGeneration++;d->accountFlight++;d->rotationTicket++;d->rotating=false;d->rotationWaiters.clear();d->abort();d->clearSource();d->vault.clear();d->session={};d->analyticsSession();d->analyticsScreen.clear();d->searchMeasurementPending=false;d->clearTrialCountdown();d->currentAccount.clear();d->offer.clear();d->working=false;d->refreshing=false;d->rotating=false;d->rotationWaiters.clear();d->boot=false;d->failure.clear();d->currentRoute="home";d->searchQuery.clear();d->selectedCategory.clear();d->selectedCountry.clear();emit accessRevoked();d->changed();}
 void DesktopRepository::navigate(QString route){if(!QStringList{"home","movies","series","live","favorites","account","search"}.contains(route))return;d->screen(route);d->searchMeasurementPending=false;d->detailSelection++;d->epgSelection++;d->detailLoading=false;d->epgRows.clear();d->currentRoute=route;d->visible=96;d->searchQuery.clear();d->selectedCategory.clear();d->selectedCountry.clear();d->detail.clear();d->failure.clear();d->loadRoute(false);}
 void DesktopRepository::setQuery(QString query){if(query.size()>256)query=query.left(256);if(query==d->searchQuery)return;d->searchAnalyticsEpoch=d->analyticsEpoch;d->searchMeasurementPending=!query.trimmed().isEmpty();d->searchQuery=query;d->visible=96;d->queryTimer.start();d->changed();}

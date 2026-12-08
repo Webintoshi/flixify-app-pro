@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QDesktopServices>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlNetworkAccessManagerFactory>
@@ -36,6 +37,15 @@
 #include "player.h"
 #include "app_bridge.h"
 #include "analytics.h"
+#include "device_login_fixture.h"
+
+class BrowserLoginRecorder final : public QObject {
+    Q_OBJECT
+public:
+    QUrl url;
+public slots:
+    void record(const QUrl &value) { url = value; }
+};
 
 namespace {
 QStringList qmlErrors;
@@ -107,7 +117,12 @@ class FixtureServer final : public QTcpServer {
         QJsonValue value;
         const auto expiryText = QDateTime::fromMSecsSinceEpoch(expiry, Qt::UTC).toString(Qt::ISODateWithMs);
         if (url.path() == "/analytics/config") value=QJsonObject{{"schema",1},{"consentVersion",1},{"windows",QJsonObject{{"enabled",true},{"measurementId","G-FIXTURE1"}}}};
-        else if (url.path() == "/auth/login-by-code" || url.path() == "/auth/refresh") value = QJsonObject{{"accessToken","fixture-access"},{"refreshToken","fixture-refresh"},{"user",QJsonObject{{"id","fixture-account"},{"codeSuffix","TEST"}}}};
+        else if (url.path() == "/auth/refresh") value = DeviceLoginFixture::session("fixture-account");
+        else if (url.path() == "/auth/device/start") value = DeviceLoginFixture::challenge();
+        else if (url.path() == "/auth/device/token") {
+            value = deviceApproved ? DeviceLoginFixture::authorized(DeviceLoginFixture::session("fixture-account"))
+                                   : QJsonObject{{"status","pending"},{"intervalSeconds",2}};
+        } else if (url.path() == "/auth/device/ack") value = QJsonObject{{"status","complete"}};
         else if (url.path() == "/me") { ++accountRequests;value = QJsonObject{{"user",QJsonObject{{"id","fixture-account"},{"codeSuffix","TEST"},{"status","active"},{"hasAssignedLink",accessActive},{"hasActiveSubscription",accessActive},{"activePackage",QJsonObject{{"title",trialActive?QString::fromUtf8("3 Saat Deneme"):QString::fromUtf8("Yerel doğrulama paketi")},{"endsAt",expiryText}}}}},{"trialCountdown",QJsonObject{{"status",trialActive?"active":"none"},{"serverNow",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"endsAt",trialActive?QJsonValue(QDateTime::fromMSecsSinceEpoch(trialEnd,Qt::UTC).toString(Qt::ISODateWithMs)):QJsonValue(QJsonValue::Null)}}}}; }
         else if (url.path() == "/me/provider-session") value = QJsonObject{{"accountId","fixture-account"},{"sourceVersion","fixture-v1"},{"providerOrigin",base().toString()},{"username","fixture-user"},{"password","fixture-secret"},{"expiresAt",expiryText},{"moviePolicy","general-audience-only"}};
         else if (url.path() == "/me/welcome-offer") value = welcome();
@@ -144,6 +159,7 @@ class FixtureServer final : public QTcpServer {
     }
 public:
     bool accessActive = true;
+    bool deviceApproved = false;
     int accountRequests = 0;
     bool trialActive = false;
     qint64 trialEnd = QDateTime::currentMSecsSinceEpoch() + 10800000;
@@ -457,10 +473,17 @@ int main(int argc,char **argv) {
     if(!root || !until([&]{return root->isVisible();}))return finish("Production window did not become visible",6);
     repository.restore();
     if(!until([&]{return !repository.bootstrapping();}))return finish("Session restore did not settle",6);
+    if(!until([&]{return !repository.pairingQrSource().isEmpty();}))return finish("QR login did not become available",7);
     if(!capture(root,QDir(output).filePath("login.png")))return finish("Login screenshot failed",7);
-    auto login=visual(root->contentItem(),"loginCode");if(!login)return finish("Login input missing",7);
-    login->setProperty("text","ABCDEFGHIJKLMNOP");
-    if(!click(root,"loginAction"))return finish("Login control failed",7);
+    if(visual(root->contentItem(),"loginCode")||!visual(root->contentItem(),"emailLoginAction"))return finish("Email login control is missing or the old code input remains",7);
+    BrowserLoginRecorder browser;
+    QDesktopServices::setUrlHandler("https", &browser, "record");
+    const bool opened = click(root, "emailLoginAction") && until([&]{return !browser.url.isEmpty();});
+    QDesktopServices::unsetUrlHandler("https");
+    if(!opened || browser.url != QUrl("https://flixify.vip/giris-yap?device_code=BCDF-GHJK") ||
+       !repository.emailLoginPending() || repository.authenticated())
+        return finish("Email login did not open the expected Flixify approval flow",7);
+    fixture.deviceApproved = true;
     if(!until([&]{return repository.authenticated()&&repository.welcomeVisible();}))return finish("Welcome fixture offer failed: "+repository.error(),8);
     if(!capture(root,QDir(output).filePath("welcome.png")))return finish("Welcome screenshot failed",8);
     if(!click(root,"welcome-trial"))return finish("Welcome trial control failed",8);
@@ -521,7 +544,7 @@ int main(int argc,char **argv) {
     root->resize(1280,800);
     fixture.accessActive=false;repository.refresh();
     if(!until([&]{auto expired=visual(root->contentItem(),"expiredAccessPage");return repository.authenticated()&&!repository.busy()&&repository.account()["canPlay"]==false&&expired&&expired->isVisible();}))return finish("Authenticated expired account did not show its access screen",44);
-    auto browse=visual(root->contentItem(),"browsePage"),loginInput=visual(root->contentItem(),"loginCode");
+    auto browse=visual(root->contentItem(),"browsePage"),loginInput=visual(root->contentItem(),"emailLoginAction");
     if(!browse||browse->isVisible()||!loginInput||loginInput->isVisible())return finish("Expired account showed a catalog or login form",45);
     for(const auto &name:QStringList{"expiredPackages","expiredRefresh","expiredSupport","expiredLogout"}) { auto action=visual(root->contentItem(),name);if(!action||!action->isVisible()||!action->isEnabled())return finish("Expired access action missing: "+name,46); }
     if(!capture(root,QDir(output).filePath("expired-access.png")))return finish("Expired access screenshot failed",47);
@@ -530,7 +553,7 @@ int main(int argc,char **argv) {
     fixture.accessActive=true;
     if(!click(root,"expiredRefresh")||!until([&]{return !repository.busy()&&repository.account()["canPlay"]==true;}))return finish("Renewed account did not restore access",49);
     report["expiredAccess"]=true;
-    const bool http=fixture.paths.contains("/auth/login-by-code")&&fixture.paths.contains("/me/provider-session")&&fixture.paths.contains("/me/personal-library")&&fixture.actions.contains("get_vod_streams")&&fixture.actions.contains("get_live_streams")&&fixture.actions.contains("get_series_info")&&!fixture.paths.contains("/me/native");
+    const bool http=fixture.paths.contains("/auth/device/token")&&!fixture.paths.contains("/auth/login-by-code")&&fixture.paths.contains("/me/provider-session")&&fixture.paths.contains("/me/personal-library")&&fixture.actions.contains("get_vod_streams")&&fixture.actions.contains("get_live_streams")&&fixture.actions.contains("get_series_info")&&!fixture.paths.contains("/me/native");
     report["fixtureHttp"]=http;
     if(!http)return finish("Required fixture HTTP flows were not exercised",22);
     if(!qmlErrors.isEmpty())return finish("Production QML reported runtime errors",23);
@@ -675,3 +698,5 @@ int main(int argc,char **argv) {
     if(!qmlErrors.isEmpty())return finish("Player QML reported runtime errors",29);
     report["passed"]=true;return finish({},0);
 }
+
+#include "ui_smoke.moc"
