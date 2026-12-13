@@ -846,8 +846,65 @@ QVariantList filter(const QVariantList &items, const QString &query, const QStri
     return result;
 }
 
-QVariantMap series(const QJsonObject &raw,const QVariantMap &parent){if(parent.value("kind")!="series"||!raw["episodes"].isObject())throw std::runtime_error("invalid series");QVariantList rows;QSet<QString> seen;int count=0;for(const auto &bucket:raw["episodes"].toObject()){if(!bucket.isArray()||bucket.toArray().size()>5000||(count+=bucket.toArray().size())>5000)throw std::runtime_error("series limit");for(const auto &v:bucket.toArray()){auto r=v.toObject();auto i=id(r["id"]),ext=r["container_extension"].toString().toLower();auto positive=[](const QJsonValue &v){return v.isDouble()?v.toInt():v.toString().toInt();};int season=positive(r["season"]),episode=positive(r["episode_num"]);if(i.isEmpty()||seen.contains(i)||!extensions.contains(ext)||season<1||season>999||episode<1||episode>9999)continue;auto info=r["info"].toObject();auto row=parent;auto title=clean(r["title"]);if(adultFlag(r["is_adult"])||adultFlag(info["is_adult"])||isAdultGroup(fold(title)))continue;row["id"]=i;row["kind"]="episode";row["seriesID"]=parent.value("id");row["season"]=season;row["episode"]=episode;row["title"]=title.isEmpty()?QString::fromUtf8("%1. Bölüm").arg(episode):title;row["sourceTitle"]=row["title"];row["extension"]=ext;row["description"]=clean(info["plot"],8192);auto art=artwork(info["movie_image"]);if(!art.isEmpty())row["artworkURL"]=art;rows.append(row);seen.insert(i);}}
-std::sort(rows.begin(),rows.end(),[](const QVariant&a,const QVariant&b){auto x=a.toMap(),y=b.toMap();return std::make_tuple(x["season"].toInt(),x["episode"].toInt(),x["id"].toString().toLongLong())<std::make_tuple(y["season"].toInt(),y["episode"].toInt(),y["id"].toString().toLongLong());});QVariantList seasons;int previous=-1;for(const auto &v:rows){auto row=v.toMap();int number=row["season"].toInt();if(number!=previous){seasons.append(QVariantMap{{"number",number},{"episodes",QVariantList{}}});previous=number;}auto s=seasons.last().toMap();auto episodes=s["episodes"].toList();episodes.append(row);s["episodes"]=episodes;seasons.last()=s;}return {{"series",parent},{"seasons",seasons}};}
+static QVariantMap episodeFromProvider(const QJsonObject &r, const QVariantMap &parent, QSet<QString> &seen) {
+    const auto episodeId = id(r["id"]);
+    const auto ext = r["container_extension"].toString().toLower();
+    auto number = [](const QJsonValue &v) { return v.isDouble() ? v.toInt() : v.toString().toInt(); };
+    const int season = number(r["season"]), episode = number(r["episode_num"]);
+    if (episodeId.isEmpty() || seen.contains(episodeId) || !extensions.contains(ext) ||
+        season < 1 || season > 999 || episode < 1 || episode > 9999) return {};
+    const auto info = r["info"].toObject();
+    const auto title = clean(r["title"]);
+    if (adultFlag(r["is_adult"]) || adultFlag(info["is_adult"]) || isAdultGroup(fold(title))) return {};
+    auto row = parent;
+    row["id"] = episodeId;
+    row["kind"] = "episode";
+    row["seriesID"] = parent.value("id");
+    row["season"] = season;
+    row["episode"] = episode;
+    row["title"] = title.isEmpty() ? QString::fromUtf8("%1. Bölüm").arg(episode) : title;
+    row["sourceTitle"] = row.value("title");
+    row["extension"] = ext;
+    row["description"] = clean(info["plot"],8192);
+    const auto art = artwork(info["movie_image"]);
+    if (!art.isEmpty()) row["artworkURL"] = art;
+    seen.insert(episodeId);
+    return row;
+}
+
+static auto episodeOrder(const QVariant &entry) {
+    const auto row = entry.toMap();
+    return std::make_pair(row.value("episode").toInt(),row.value("id").toString().toLongLong());
+}
+
+QVariantMap series(const QJsonObject &raw, const QVariantMap &parent) {
+    if (parent.value("kind") != "series" || !raw["episodes"].isObject())
+        throw std::runtime_error("invalid series");
+    QMap<int,QVariantList> bySeason;
+    QSet<QString> seen;
+    qsizetype count = 0;
+    const auto buckets = raw["episodes"].toObject();
+    for (const auto &bucket : buckets) {
+        const auto items = bucket.toArray();
+        if (!bucket.isArray() || (count += items.size()) > 5000) throw std::runtime_error("series limit");
+        for (const auto &v : items) {
+            auto episode = episodeFromProvider(v.toObject(),parent,seen);
+            if (episode.isEmpty()) continue;
+            const auto season = episode.value("season").toInt();
+            bySeason[season].append(std::move(episode));
+        }
+    }
+    // Append once per season, avoiding a full list copy for every episode.
+    QVariantList seasons;
+    for (auto it = bySeason.begin(); it != bySeason.end(); ++it) {
+        auto &rows = it.value();
+        std::sort(rows.begin(),rows.end(),[](const QVariant &a, const QVariant &b) {
+            return episodeOrder(a) < episodeOrder(b);
+        });
+        seasons.append(QVariantMap{{"number",it.key()},{"episodes",rows}});
+    }
+    return {{"series",parent},{"seasons",seasons}};
+}
 QVariantList episodes(const QVariantMap &d){QVariantList result;for(const auto&s:d.value("seasons").toList())result+=s.toMap().value("episodes").toList();return result;}
 static qint64 programmeTime(const QJsonValue &value) {
     if (!value.isDouble() && !value.isString()) return 0;
