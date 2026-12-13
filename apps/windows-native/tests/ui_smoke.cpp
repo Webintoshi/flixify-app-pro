@@ -531,10 +531,13 @@ int main(int argc,char **argv) {
     if(visual(root->contentItem(),"analyticsConsentDialog")||visual(root->contentItem(),"analyticsAccept")||visual(root->contentItem(),"analyticsDecline"))return finish("Analytics consent popup is still present",76);
     if(!repository.account()["canPlay"].toBool())return finish("Analytics acceptance changed content access",76);
     if(!click(root,"nav-account")||!until([&]{return repository.route()=="account";}))return finish("Account navigation failed",77);
-    root->resize(1280,1100);QTest::qWait(150);
+    const QSize normalSize = root->size();
+    const int usableHeight = root->screen()->availableGeometry().height() - 64;
+    if (usableHeight > normalSize.height()) root->resize(normalSize.width(), qMin(1100,usableHeight));
+    QTest::qWait(150);
     if(visual(root->contentItem(),"analyticsConsentSetting")||!capture(root,QDir(output).filePath("account-without-analytics-consent.png")))return finish("Analytics account consent control is still present",77);
     report["analyticsConsent"]=QJsonObject{{"configuredLoopbackOnly",true},{"forcedAccepted",true},{"popupAbsent",true},{"accountControlAbsent",true}};
-    root->resize(1280,800);if(!click(root,"nav-home"))return finish("Account return failed",78);
+    root->resize(normalSize);if(!click(root,"nav-home"))return finish("Account return failed",78);
     if(!until([&]{return homeAtTop(root);}))return finish("Initial home title/hero did not settle at top",9);
     if(!capture(root,QDir(output).filePath("home.png")))return finish("Home screenshot failed",9);
     if(!homeAtTop(root))return finish("Initial home shifted after settling",9);
@@ -571,6 +574,9 @@ int main(int argc,char **argv) {
     if(!capture(root,QDir(output).filePath("search.png")))return finish("Search screenshot failed",16);
     if(!click(root,"nav-movies")||!until([&]{return !repository.busy()&&repository.route()=="movies"&&!repository.items().isEmpty()&&repository.items().first().toMap()["kind"]=="movie";}))return finish("Movie navigation failed on "+repository.route()+" count "+QString::number(repository.rowCount())+": "+repository.error(),85);
     if(!capture(root,QDir(output).filePath("movies.png")))return finish("Movie archive screenshot failed",85);
+    auto pageView=visual(root->contentItem(),"browsePage");
+    if(!pageView||!click(root,"pageNext")||!until([&]{return pageView->property("number").toInt()==2;}))return finish("Next page failed",86);
+    if(!click(root,"pageBack")||!until([&]{return pageView->property("number").toInt()==1;}))return finish("Previous page failed",87);
     if(!click(root,"nav-series"))return finish("Series navigation failed",17);
     if(!until([&]{return repository.items().size()==3&&repository.items().first().toMap()["kind"]=="series";}))return finish("Series catalog failed",17);
     QTest::qWait(250);
@@ -594,7 +600,7 @@ int main(int argc,char **argv) {
     if(!capture(root,QDir(output).filePath("account.png")))return finish("Account screenshot failed",20);
     root->resize(900,620); QTest::qWait(100);
     if(!capture(root,QDir(output).filePath("minimum-size.png")))return finish("Minimum size screenshot failed",21);
-    root->resize(1280,800);
+    root->resize(normalSize);
     fixture.accessActive=false;repository.refresh();
     if(!until([&]{auto expired=visual(root->contentItem(),"expiredAccessPage");return repository.authenticated()&&!repository.busy()&&repository.account()["canPlay"]==false&&expired&&expired->isVisible();}))return finish("Authenticated expired account did not show its access screen",44);
     auto browse=visual(root->contentItem(),"browsePage"),loginInput=visual(root->contentItem(),"emailLoginAction");

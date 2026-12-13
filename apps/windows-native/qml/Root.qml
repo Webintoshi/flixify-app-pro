@@ -7,8 +7,9 @@ import QtMultimedia
 ApplicationWindow {
     id: root
     objectName: "mainWindow"
-    width: 1280
-    height: 800
+    // Leave room for the Windows frame and taskbar on smaller displays.
+    width: Qt.platform.os === "windows" ? Math.max(minimumWidth, Math.min(1280, Screen.desktopAvailableWidth - 32)) : 1280
+    height: Qt.platform.os === "windows" ? Math.max(minimumHeight, Math.min(800, Screen.desktopAvailableHeight - 64)) : 800
     minimumWidth: 900
     minimumHeight: 620
     visible: true
