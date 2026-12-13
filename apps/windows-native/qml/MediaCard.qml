@@ -4,108 +4,171 @@ import QtQuick.Controls
 FocusScope {
     id: card
     property var media: ({})
-    property bool channel: media.kind === "live"
+    readonly property bool channel: media.kind === "live"
+    property bool row: false
+    property bool inShelf: false
     property bool favorite: {
-        repository.libraryRevision;
-        return media.id ? repository.isFavorite(media) : false;
+        repository.libraryRevision
+        return !!media.id && repository.isFavorite(media)
     }
+    readonly property string heading: media.title || "İçerik"
+    readonly property bool highlighted: play.hovered || play.visualFocus
+    readonly property string favoriteLabel: favorite ? "Favorilerden çıkar" : "Favorilere ekle"
     signal inspect(var media)
     signal focused
-    implicitWidth: channel ? 214 : 150
-    implicitHeight: artwork.height + 65
-    Accessible.name: media.title || "İçerik"
+    signal options(var media, Item anchor, point position)
+    implicitWidth: row ? 290 : channel ? 174 : 142
+    implicitHeight: row ? Math.max(59, captions.height + 20) : artwork.height + 9 + captions.height
+    Accessible.name: heading
+
+    function showOptions() {
+        card.options(media, card, Qt.point(width - 22, height - 8))
+    }
+
     Button {
         id: play
-        width: parent.width
-        height: artwork.height + 44
+        objectName: (card.inShelf ? "shelf-" : "") + "inspect-" + card.media.kind + "-" + card.media.id
+        width: card.row ? card.width - 34 : card.width
+        height: card.height
         focus: true
         hoverEnabled: true
-        Accessible.name: (card.media.title || "İçerik") + ", izle"
+        padding: 0
+        focusPolicy: Qt.StrongFocus
         background: Item {}
         contentItem: Item {}
-        onClicked: repository.playItem(card.media)
-        onHoveredChanged: if (hovered)
-            card.focused()
-        onActiveFocusChanged: if (activeFocus)
-            card.focused()
+        Accessible.name: card.heading
+        Accessible.description: card.media.kind === "series" ? "Sezon ve bölümleri aç" : card.channel ? "Canlı yayını aç" : "İzle"
+        onClicked: {
+            if (card.media.kind === "series")
+                card.inspect(card.media)
+            else
+                repository.playItem(card.media)
+        }
+        onHoveredChanged: if (hovered) card.focused()
+        onActiveFocusChanged: if (activeFocus) card.focused()
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                card.showOptions()
+                event.accepted = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                play.click()
+                event.accepted = true
+            }
+        }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => card.options(card.media, card, eventPoint.position)
+        }
         Artwork {
             id: artwork
-            width: parent.width
-            height: card.channel ? Math.round(width * 0.56) : Math.round(width * 1.48)
+            width: card.row ? 55 : play.width
+            height: card.row ? 39 : Math.round(width / (card.channel ? 1.8 : 0.7))
+            y: card.row ? Math.round((play.height - height) / 2) : 0
+            radius: card.row ? 6 : 8
             source: card.media.artworkURL || ""
-            title: card.media.title || ""
+            title: card.heading
             landscape: card.channel
+            fallbackIcon: card.channel ? "live" : card.media.kind === "series" ? "series" : "movie"
+
             Rectangle {
                 anchors.fill: parent
-                color: "#36000000"
-                visible: play.hovered || play.activeFocus
+                radius: parent.radius
+                color: card.row ? "#99000000" : "#33000000"
+                opacity: card.highlighted ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutQuad } }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: card.row ? 26 : 44
+                    height: width
+                    radius: width / 2
+                    color: card.row ? "transparent" : "#a6000000"
+                    MacIcon {
+                        anchors.centerIn: parent
+                        name: "play"
+                        size: card.row ? 14 : 20
+                        color: "white"
+                    }
+                }
             }
             Rectangle {
-                anchors.centerIn: parent
-                width: 44
-                height: 44
-                radius: 22
-                color: "#E8FF3545"
-                visible: play.hovered || play.activeFocus
-                Text {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 6
+                visible: card.favorite && !card.row
+                width: 25
+                height: 25
+                radius: width / 2
+                color: "#c2000000"
+                MacIcon {
                     anchors.centerIn: parent
-                    text: "▶"
-                    color: "white"
-                    font.pixelSize: 18
+                    name: "heart-fill"
+                    size: 12
+                    color: "#f9f6f3"
                 }
             }
             Rectangle {
                 anchors.fill: parent
-                radius: 9
+                radius: parent.radius
                 color: "transparent"
                 border.width: 2
-                border.color: "#F5F6F8"
-                visible: play.activeFocus
+                border.color: "#f9f6f3"
+                visible: play.visualFocus
             }
         }
-        Text {
-            y: artwork.height + 10
-            width: parent.width
-            text: card.media.title || ""
-            color: "#F5F6F8"
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
-            maximumLineCount: 2
-            wrapMode: Text.WordWrap
-            elide: Text.ElideRight
+        Column {
+            id: captions
+            x: card.row ? artwork.width + 12 : 0
+            y: card.row ? Math.round((play.height - height) / 2) : artwork.height + 9
+            width: Math.max(0, play.width - x - (card.row ? 4 : 23))
+            spacing: card.row ? 4 : 3
+            Text {
+                width: parent.width
+                text: card.heading
+                textFormat: Text.PlainText
+                color: "#f9f6f3"
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                maximumLineCount: 2
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+            }
+            Text {
+                width: parent.width
+                text: {
+                    const item = card.media
+                    if (card.row)
+                        return [item.liveCategoryTitle || item.categoryName || "Canlı TV", item.countryTitle].filter(Boolean).join("  ·  ")
+                    const kind = ({live:"Canlı TV", series:"Dizi", episode:"Bölüm", movie:"Film"})[item.kind]
+                    return (kind || "İçerik") + (item.releaseYear > 0 ? "  ·  " + item.releaseYear : "")
+                }
+                textFormat: Text.PlainText
+                font.pixelSize: 11
+                color: "#b8b1b6"
+                elide: Text.ElideRight
+            }
         }
     }
-    Row {
-        y: artwork.height + 46
+    CatalogButton {
+        anchors.right: parent.right
+        y: card.row ? Math.round((card.height - height) / 2) : card.height - height + 3
+        width: card.row ? 30 : 22
+        height: card.row ? 32 : 25
+        glyph: card.row ? (card.favorite ? "heart-fill" : "heart") : "more"
+        glyphSize: card.row ? 15 : 16
+        ink: !card.row || card.favorite || hovered ? "#ff5261" : "#b8b1b6"
+        label: card.heading + " " + (card.row ? card.favoriteLabel : "seçenekleri")
+        onClicked: {
+            if (card.row)
+                repository.toggleFavorite(card.media)
+            else
+                card.showOptions()
+        }
+    }
+    Rectangle {
+        visible: card.row
+        anchors.bottom: parent.bottom
         width: parent.width
-        spacing: 4
-        Text {
-            text: card.channel ? "CANLI" : card.media.releaseYear > 0 ? String(card.media.releaseYear) : card.media.kind === "series" ? "Dizi" : "Film"
-            color: card.channel ? "#FF6672" : "#A7B0BE"
-            font.pixelSize: 11
-            width: Math.max(25, parent.width - 78)
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        ActionButton {
-            width: 32
-            height: 30
-            implicitHeight: 30
-            padding: 0
-            quiet: true
-            symbol: card.favorite ? "♥" : "♡"
-            accessibleLabel: card.favorite ? "Favorilerden çıkar" : "Favorilere ekle"
-            onClicked: repository.toggleFavorite(card.media)
-        }
-        ActionButton {
-            width: 32
-            height: 30
-            implicitHeight: 30
-            padding: 0
-            quiet: true
-            symbol: "⋯"
-            objectName: "inspect-" + card.media.kind + "-" + card.media.id
-            accessibleLabel: card.media.kind === "series" ? "Sezon ve bölümler" : card.channel ? "Yayın akışı" : "İçerik bilgisi"
-            onClicked: card.inspect(card.media)
-        }
+        height: 1
+        color: "#17f9f6f3"
     }
 }

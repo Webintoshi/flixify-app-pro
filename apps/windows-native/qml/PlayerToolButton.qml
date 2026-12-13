@@ -4,23 +4,24 @@ import QtQuick.Controls
 Button {
     id: control
     property string iconName: "close"
-    property color iconColor: "white"
+    property bool prominent: false
+    property color iconColor: prominent ? "black" : "white"
     property string accessibleLabel: ""
     readonly property bool handlesPlaybackKeys: true
-    implicitWidth: 36
-    implicitHeight: 36
-    padding: 8
+    implicitWidth: prominent ? 40 : 34
+    implicitHeight: implicitWidth
+    padding: prominent ? 9 : 7
     hoverEnabled: true
-    focusPolicy: Qt.StrongFocus
+    focusPolicy: Qt.TabFocus
     Accessible.name: accessibleLabel
     Accessible.role: Accessible.Button
-    opacity: enabled ? 1 : 0.35
+    opacity: !enabled ? 0.35 : down ? 0.8 : 1
     contentItem: PlayerIcon { name: control.iconName; ink: control.iconColor }
     background: Rectangle {
-        radius: 10
-        color: control.down ? "#38FFFFFF" : control.hovered ? "#24FFFFFF" : "#12FFFFFF"
-        border.width: control.activeFocus ? 2 : 0
-        border.color: "white"
+        radius: width / 2
+        color: control.prominent ? "#F9F6F3" : control.down ? "#3BFFFFFF" : control.hovered ? "#26FFFFFF" : "#09FFFFFF"
+        border.width: control.visualFocus ? 2 : 0
+        border.color: control.prominent ? "#FF5261" : "white"
     }
     HoverHandler { cursorShape: control.enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor }
     ToolTip.visible: hovered

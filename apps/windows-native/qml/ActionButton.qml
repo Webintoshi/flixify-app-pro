@@ -10,29 +10,48 @@ Button {
     readonly property bool handlesPlaybackKeys: true
     property string symbol: ""
     property string accessibleLabel: text
+    readonly property string glyph: ({"×":"close","▶":"play","♡":"heart","♥":"heart-fill","‹":"prev","›":"next","✓":"check","＋":"plus"})[symbol] || ""
+    readonly property color ink: !enabled ? "#b8b1b6" : light ? "#100f11" : prominent ? "white" : "#f9f6f3"
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
-    implicitHeight: 42
-    implicitWidth: Math.max(42, label.implicitWidth + 30)
-    padding: 12
+    implicitHeight: 38
+    implicitWidth: Math.max(38, label.implicitWidth + (glyph ? (text ? 23 : 15) : 0) + (text ? (quiet ? 22 : 38) : 8))
+    padding: 0
     Accessible.name: accessibleLabel
     Accessible.role: Accessible.Button
-    contentItem: Text {
-        id: label
-        text: (control.symbol ? control.symbol + (control.text ? "  " : "") : "") + control.text
-        font.family: "Segoe UI"
-        font.pixelSize: 14
-        font.weight: control.prominent || control.selected ? Font.DemiBold : Font.Normal
-        color: !control.enabled ? "#78818F" : control.light || (control.prominent && !control.down) ? "#07090C" : "#F5F6F8"
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: Item {
+        Row {
+            id: row
+            anchors.centerIn: parent
+            spacing: 8
+            MacIcon {
+                visible: !!control.glyph
+                name: control.glyph
+                color: control.ink
+                size: 15
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                id: label
+                visible: !!text
+                textFormat: Text.PlainText
+                text: (!control.glyph && control.symbol ? control.symbol + (control.text ? "  " : "") : "") + control.text
+                width: Math.max(0, Math.min(implicitWidth, control.width - (control.glyph ? 31 : 8)))
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                color: control.ink
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
     }
     background: Rectangle {
-        radius: 10
-        color: control.down ? (control.light ? "#BEC5CF" : "#A82130") : control.light ? (control.hovered ? "#D9DEE6" : "#F5F6F8") : control.prominent ? (control.hovered ? "#E52D3D" : "#FF3545") : control.hovered || control.selected ? "#252C36" : control.quiet ? "transparent" : "#13171E"
-        border.color: control.activeFocus ? "#F5F6F8" : control.selected ? "#758090" : "transparent"
-        border.width: control.activeFocus ? 2 : 1
+        radius: 9
+        color: !control.enabled ? "#282529" : control.light ? (control.hovered ? "#dddade" : "#f9f6f3") :
+               control.prominent ? (control.down ? "#9e1c31" : control.hovered ? "#d73046" : "#bd263c") :
+               control.down || control.selected ? "#443b42" : control.hovered ? "#373238" : control.quiet ? "transparent" : "#282529"
+        border.color: control.visualFocus ? "#f9f6f3" : control.selected ? "#ff5261" : control.quiet ? "transparent" : "#1fffffff"
+        border.width: control.visualFocus ? 2 : 1
     }
     ToolTip.visible: hovered && accessibleLabel !== text
     ToolTip.text: accessibleLabel

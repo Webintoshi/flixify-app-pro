@@ -1,154 +1,138 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Popup {
+DetailSheet {
     id: detail
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(800, parent.width - 60)
-    height: Math.min(media.kind === "live" ? 570 : 420, parent.height - 60)
-    modal: true
-    focus: true
-    padding: 28
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    property var media: ({})
+    objectName: "filmPopup"
+    width: Math.min(720, parent.width - 60)
+    height: Math.min(live ? 515 : 406, parent.height - 60)
+    sectionName: live ? "Canlı TV" : media.kind === "episode" ? "Bölüm" : "Film"
+    sectionIcon: live ? "live" : "movie"
+    information: {
+        const values = [];
+        if (media.kind === "episode")
+            values.push(media.season + ". sezon · " + media.episode + ". bölüm");
+        if (media.releaseYear > 0)
+            values.push(String(media.releaseYear));
+        return values.join("  ·  ");
+    }
+
     function show(value) {
         media = value;
-        if (value.kind === "live")
+        if (live) {
+            currentTime = Date.now();
             repository.loadEpg(value);
+        }
         open();
     }
-    background: Rectangle {
-        color: "#07090C"
-        radius: 16
-        border.color: "#343D4B"
+    onClosed: media = ({})
+
+    property double currentTime: Date.now()
+    Timer {
+        interval: 30000
+        repeat: true
+        running: detail.visible && detail.live
+        onTriggered: detail.currentTime = Date.now()
     }
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 20
-        ActionButton {
-            Layout.alignment: Qt.AlignRight
-            text: "Kapat"
-            symbol: "×"
-            quiet: true
-            onClicked: detail.close()
-        }
-        RowLayout {
-            spacing: 24
-            Layout.fillWidth: true
-            Artwork {
-                source: detail.media.artworkURL || ""
-                title: detail.media.title || ""
-                landscape: detail.media.kind === "live"
-                Layout.preferredWidth: detail.media.kind === "live" ? 200 : 140
-                Layout.preferredHeight: detail.media.kind === "live" ? 113 : 208
+
+    sectionHeader: live ? programmeHeader : null
+    Component {
+        id: programmeHeader
+        ColumnLayout {
+            spacing: 18
+            Text {
+                text: "Yayın akışı"
+                color: "#f9f6f3"
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
             }
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                spacing: 16
+                visible: repository.programmes.length === 0
+                spacing: 12
+                BusyIndicator {
+                    running: repository.programmeStatus === "loading"
+                    visible: running
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                }
                 Text {
-                    text: detail.media.title || ""
-                    color: "#F5F6F8"
-                    font.pixelSize: 29
-                    font.weight: Font.Bold
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
                     Layout.fillWidth: true
-                }
-                Text {
-                    visible: detail.media.releaseYear > 0
-                    text: detail.media.releaseYear || ""
-                    color: "#A7B0BE"
-                    font.pixelSize: 14
-                }
-                Text {
-                    visible: !!detail.media.description
-                    text: detail.media.description || ""
-                    color: "#A7B0BE"
+                    text: repository.programmeStatus === "loading" ? "Yayın akışı yükleniyor…"
+                        : repository.programmeStatus === "failed" ? "Kanalın yayın akışı şu anda yüklenemedi."
+                        : "Bu kanal için yayın akışı bilgisi bulunmuyor."
+                    color: "#b8b1b6"
+                    wrapMode: Text.Wrap
                     font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 5
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
                 }
-                RowLayout {
-                    spacing: 12
-                    ActionButton {
-                        text: detail.media.kind === "live" ? "Canlı izle" : "İzle"
-                        symbol: "▶"
-                        prominent: true
-                        onClicked: {
-                            repository.playItem(detail.media);
-                            detail.close();
-                        }
-                    }
-                    ActionButton {
-                        symbol: {
-                            repository.libraryRevision;
-                            return detail.media.id && repository.isFavorite(detail.media) ? "♥" : "♡";
-                        }
-                        accessibleLabel: "Favorileri değiştir"
-                        onClicked: repository.toggleFavorite(detail.media)
-                    }
+                ActionButton {
+                    objectName: "detailRetrySchedule"
+                    visible: repository.programmeStatus === "failed"
+                    text: "Tekrar dene"
+                    onClicked: repository.loadEpg(detail.media)
                 }
             }
         }
-        Text {
-            visible: detail.media.kind === "live"
-            text: "Yayın akışı"
-            color: "#F5F6F8"
-            font.pixelSize: 23
-            font.weight: Font.Bold
-        }
-        ListView {
-            visible: detail.media.kind === "live"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            model: repository.programmes
-            clip: true
-            reuseItems: true
-            ScrollBar.vertical: ScrollBar {}
-            delegate: RowLayout {
-                required property var modelData
-                width: ListView.view.width
-                height: 45
-                spacing: 16
+    }
+
+    rows: live && visible ? repository.programmes : []
+    rowSpacing: 2
+    rowDelegate: Rectangle {
+        id: programme
+        required property var modelData
+        readonly property bool current: modelData.startsAt <= detail.currentTime && modelData.endsAt > detail.currentTime
+        readonly property date start: new Date(modelData.startsAt)
+        readonly property bool today: start.toDateString() === new Date(detail.currentTime).toDateString()
+        width: ListView.view.width
+        height: line.implicitHeight + 20
+        color: current ? "#12f9f6f3" : "transparent"
+        radius: 6
+        RowLayout {
+            id: line
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 14
+            ColumnLayout {
+                Layout.preferredWidth: 62
+                Layout.alignment: Qt.AlignTop
+                spacing: 3
                 Text {
-                    text: new Date(modelData.startsAt).toLocaleTimeString(Qt.locale("tr_TR"), "HH:mm")
-                    color: "#A7B0BE"
+                    text: programme.start.toLocaleTimeString(Qt.locale("tr_TR"), "HH:mm")
+                    color: programme.current ? "#f9f6f3" : "#b8b1b6"
                     font.pixelSize: 13
-                    Layout.preferredWidth: 48
+                    font.weight: Font.DemiBold
                 }
                 Text {
-                    text: modelData.title
-                    color: "#F5F6F8"
-                    font.pixelSize: 14
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
-                Text {
-                    visible: modelData.startsAt <= Date.now() && modelData.endsAt > Date.now()
-                    text: "Şimdi"
-                    color: "#FF6672"
-                    font.pixelSize: 12
+                    visible: !programme.today
+                    text: programme.start.toLocaleDateString(Qt.locale("tr_TR"), "d MMM")
+                    color: programme.current ? "#f9f6f3" : "#b8b1b6"
+                    font.pixelSize: 11
                 }
             }
             Text {
-                anchors.centerIn: parent
-                visible: repository.programmes.length === 0
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: "Bu kanal için yayın akışı bilgisi bulunmuyor."
-                color: "#A7B0BE"
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                text: programme.modelData.title
+                textFormat: Text.PlainText
+                color: "#f9f6f3"
                 font.pixelSize: 13
+                font.weight: programme.current ? Font.DemiBold : Font.Normal
+                wrapMode: Text.Wrap
             }
-        }
-        Item {
-            visible: detail.media.kind !== "live"
-            Layout.fillHeight: true
+            RowLayout {
+                visible: programme.current
+                spacing: 5
+                MacIcon { name: "live"; size: 14; color: "#ff5261" }
+                Text {
+                    text: "Yayında"
+                    color: "#ff5261"
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+            }
         }
     }
 }

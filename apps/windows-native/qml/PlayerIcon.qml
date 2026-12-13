@@ -25,8 +25,21 @@ Canvas {
         if (name === "close") {
             c.moveTo(5, 5); c.lineTo(19, 19)
             c.moveTo(19, 5); c.lineTo(5, 19)
+        } else if (name === "seekBack" || name === "seekAhead") {
+            // Mirror only the curved arrow, leaving the numerals upright.
+            c.save()
+            if (name === "seekAhead") { c.translate(24, 0); c.scale(-1, 1) }
+            c.arc(12, 13.25, 9, -Math.PI / 2, -2.84, false)
+            c.moveTo(15, 1.25); c.lineTo(11.5, 4.25); c.lineTo(15, 7.25)
+            c.stroke()
+            c.restore()
+            c.beginPath()
+            c.lineWidth = 1.55
+            c.moveTo(6.8, 11.6); c.lineTo(9, 10); c.lineTo(9, 16.5)
+            c.roundedRect(12, 10, 4.8, 6.6, 2.4, 2.4)
         } else if (name === "play" || name === "next" || name === "playBlocked") {
-            c.moveTo(7, 4); c.lineTo(20, 12); c.lineTo(7, 20); c.closePath()
+            const left = name === "next" ? 4 : 7
+            c.moveTo(left, 4); c.lineTo(left + 13, 12); c.lineTo(left, 20); c.closePath()
             if (name !== "playBlocked") c.fill()
             if (name === "next") { c.beginPath(); c.moveTo(21, 4); c.lineTo(21, 20) }
             if (name === "playBlocked") { c.moveTo(3, 3); c.lineTo(22, 22) }
@@ -99,6 +112,17 @@ Canvas {
             } else {
                 c.moveTo(3, 3); c.lineTo(10, 10); c.moveTo(4, 10); c.lineTo(10, 10); c.lineTo(10, 4)
                 c.moveTo(21, 21); c.lineTo(14, 14); c.moveTo(14, 20); c.lineTo(14, 14); c.lineTo(20, 14)
+            }
+        } else if (name === "chevronDown") {
+            c.moveTo(5, 9); c.lineTo(12, 16); c.lineTo(19, 9)
+        } else if (name === "broadcast") {
+            c.arc(12, 12, 1.4, 0, Math.PI * 2, false)
+            c.fill()
+            for (let radius of [6, 10]) {
+                c.moveTo(12 + radius * Math.cos(-0.84), 12 + radius * Math.sin(-0.84))
+                c.arc(12, 12, radius, -0.84, 0.84, false)
+                c.moveTo(12 - radius * Math.cos(0.84), 12 + radius * Math.sin(0.84))
+                c.arc(12, 12, radius, Math.PI - 0.84, Math.PI + 0.84, false)
             }
         } else if (name === "check") {
             c.moveTo(4, 12); c.lineTo(9, 17); c.lineTo(20, 6)

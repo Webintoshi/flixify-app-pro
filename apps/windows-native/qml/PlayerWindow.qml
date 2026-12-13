@@ -23,28 +23,66 @@ Window {
     property bool ownsActiveWindow: desktopFocusedWindow === videoWindow || desktopFocusedWindow === controlsWindow
     property point lastPointerPosition: Qt.point(-100000, -100000)
     property string programmeItemID: ""
-    property var currentProgramme: repository.programmes.find(function(programme) { return programme.startsAt <= Date.now() && programme.endsAt > Date.now() }) || ({})
-    property var episodeItems: {
-        const detail = repository.seriesDetail
-        if (!detail.series || String(detail.series.id) !== String(player.item.seriesID)) return []
-        let episodes = []
-        for (const season of detail.seasons || []) episodes = episodes.concat(season.episodes || [])
-        return episodes
+    property double guideTime: Date.now()
+    readonly property var currentProgramme: player.live ? repository.programmes.find(programme =>
+        programme.startsAt <= guideTime && programme.endsAt > guideTime) || ({}) : ({})
+    Timer {
+        interval: 30000
+        repeat: true
+        running: player.active && player.live
+        triggeredOnStart: true
+        onTriggered: videoWindow.guideTime = Date.now()
+    }
+    property int lastVolume: 85
+    function adjustVolume(value) {
+        const volume = Math.max(0, Math.min(100, Math.round(value)))
+        if (volume > 0) lastVolume = volume
+        player.setVolume(volume)
+        if (volume > 0 && player.muted) player.setMuted(false)
+        controlsWindow.dismissed = false
+    }
+    function togglePlayback() {
+        controlsWindow.dismissed = false
+        if (player.nextCountdown > 0) player.cancelNext()
+        player.togglePause()
+    }
+    function seekBy(seconds) {
+        controlsWindow.dismissed = false
+        if (player.nextCountdown > 0) player.cancelNext()
+        player.seekBy(seconds)
+    }
+    function changeChannel(offset) {
+        controlsWindow.dismissed = false
+        player.interact()
+        player.switchChannel(offset)
+    }
+    function handleEscape() {
+        if (controlsWindow.menuOpen) return
+        if (player.nextCountdown > 0) player.cancelNext()
+        else if (player.playing && controlsWindow.chromeVisible)
+            controlsWindow.dismissed = true
+        else if (player.fullScreen) player.setFullScreen(false)
+        else player.close()
     }
     function pointerMoved(x, y) {
         if (Math.abs(x - lastPointerPosition.x) < 0.5 && Math.abs(y - lastPointerPosition.y) < 0.5) return
         lastPointerPosition = Qt.point(x, y)
+        controlsWindow.dismissed = false
         player.interact()
     }
     onPlaybackActiveChanged: {
         if (!playbackActive) {
             pointerClick.stop()
+            controlsWindow.dismissed = false
             controlsWindow.dismissPanels()
             programmeItemID = ""
         }
         Qt.callLater(synchronizeVisibility)
     }
-    onPlaybackFullScreenChanged: Qt.callLater(synchronizeVisibility)
+    onPlaybackFullScreenChanged: {
+        controlsWindow.dismissed = false
+        Qt.callLater(synchronizeVisibility)
+    }
     Component.onCompleted: synchronizeVisibility()
     function synchronizeVisibility() {
         if (!playbackActive) hide()
@@ -82,7 +120,7 @@ Window {
         anchors.fill: parent
         mousePassthrough: false
         focus: true
-        Keys.onEscapePressed: if (!controlsWindow.menuOpen) player.close()
+        Keys.onEscapePressed: videoWindow.handleEscape()
         onSurfaceHandleChanged: player.setSurface(surfaceHandle)
         onPointerActivity: function(globalPosition) { videoWindow.pointerMoved(globalPosition.x, globalPosition.y) }
     }
@@ -90,22 +128,22 @@ Window {
         sequence: "Space"
         enabled: player.active && videoWindow.ownsActiveWindow && !controlsWindow.menuOpen && !controlsWindow.controlFocused
         context: Qt.ApplicationShortcut
-        onActivated: { player.togglePause(); player.interact() }
+        onActivated: videoWindow.togglePlayback()
     }
     Shortcut {
         sequence: "Left"
         enabled: player.active && videoWindow.ownsActiveWindow && !player.live && !controlsWindow.menuOpen && !controlsWindow.controlFocused
         context: Qt.ApplicationShortcut
-        onActivated: { player.seekBy(-10); player.interact() }
+        onActivated: videoWindow.seekBy(-10)
     }
     Shortcut {
         sequence: "Right"
         enabled: player.active && videoWindow.ownsActiveWindow && !player.live && !controlsWindow.menuOpen && !controlsWindow.controlFocused
         context: Qt.ApplicationShortcut
-        onActivated: { player.seekBy(10); player.interact() }
+        onActivated: videoWindow.seekBy(10)
     }
     Shortcut {
-        sequence: "F"
+        sequences: ["F", "F11"]
         enabled: player.active && videoWindow.ownsActiveWindow && !controlsWindow.menuOpen
         context: Qt.ApplicationShortcut
         onActivated: { player.setFullScreen(!player.fullScreen); player.interact() }
@@ -114,13 +152,13 @@ Window {
         sequence: "Up"
         enabled: player.active && videoWindow.ownsActiveWindow && !controlsWindow.menuOpen && !controlsWindow.controlFocused
         context: Qt.ApplicationShortcut
-        onActivated: { player.setVolume(Math.min(100, player.volume + 5)); player.interact() }
+        onActivated: player.live ? videoWindow.changeChannel(-1) : videoWindow.adjustVolume(player.volume + 5)
     }
     Shortcut {
         sequence: "Down"
         enabled: player.active && videoWindow.ownsActiveWindow && !controlsWindow.menuOpen && !controlsWindow.controlFocused
         context: Qt.ApplicationShortcut
-        onActivated: { player.setVolume(Math.max(0, player.volume - 5)); player.interact() }
+        onActivated: player.live ? videoWindow.changeChannel(1) : videoWindow.adjustVolume(player.volume - 5)
     }
     Window {
         id: controlsWindow
@@ -140,7 +178,10 @@ Window {
             player.close()
         }
         property bool menuOpen: audioMenu.visible || subtitleMenu.visible || episodeMenu.visible || settingsPanel.visible || guidePanel.visible
-        property bool chromeVisible: player.controlsVisible || menuOpen || player.nextCountdown > 0
+        property bool dismissed: false
+        readonly property bool keyboardFocus: controlFocused && !!activeFocusItem && activeFocusItem.visualFocus === true
+        property bool chromeVisible: menuOpen || player.nextCountdown > 0 || !!player.error
+            || (!dismissed && (player.controlsVisible || keyboardFocus))
         property bool controlFocused: isControlFocus(activeFocusItem)
         function isControlFocus(item) {
             while (item && item !== contentItem) {
@@ -168,7 +209,8 @@ Window {
             })
             panel.y = Qt.binding(function() {
                 const point = controlsWindow.panelTriggerPosition(button)
-                return Math.max(12, Math.min(controlsWindow.height - panel.height - 12, point.y - panel.height - 10))
+                const topEdge = timeline.visible ? controlsWindow.panelTriggerPosition(timeline).y : point.y
+                return Math.max(12, Math.min(controlsWindow.height - panel.height - 12, topEdge - panel.height - 10))
             })
             panel.open()
             player.interact()
@@ -179,9 +221,10 @@ Window {
         Item {
             anchors.fill: parent
             focus: true
-            Keys.onEscapePressed: if (!controlsWindow.menuOpen) player.close()
+            Keys.onEscapePressed: videoWindow.handleEscape()
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    controlsWindow.dismissed = false
                     player.interact()
                     event.accepted = false
                 }
@@ -204,51 +247,106 @@ Window {
                         videoWindow.pointerMoved(globalPosition.x, globalPosition.y)
                     }
                 }
-                onClicked: { player.interact(); pointerClick.restart() }
+                onClicked: { controlsWindow.dismissed = false; player.interact(); pointerClick.restart() }
                 onDoubleClicked: { pointerClick.stop(); player.setFullScreen(!player.fullScreen) }
             }
-            Timer { id: pointerClick; objectName: "videoSingleClickTimer"; interval: Qt.styleHints.mouseDoubleClickInterval; onTriggered: if (player.active) player.togglePause() }
-            Rectangle {
+            Timer { id: pointerClick; objectName: "videoSingleClickTimer"; interval: Qt.styleHints.mouseDoubleClickInterval; onTriggered: if (player.active) videoWindow.togglePlayback() }
+            Item {
+                id: header
                 anchors.top: parent.top
                 width: parent.width
-                height: 84
-                visible: controlsWindow.chromeVisible
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#A6000000" }
-                    GradientStop { position: 1; color: "transparent" }
+                height: heading.implicitHeight + 48
+                visible: opacity > 0
+                enabled: controlsWindow.chromeVisible
+                opacity: controlsWindow.chromeVisible ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutQuad } }
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#D1000000" }
+                        GradientStop { position: 1; color: "transparent" }
+                    }
                 }
-            }
-            PlayerToolButton {
-                objectName: "playerCloseAction"
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.margins: 24
-                visible: controlsWindow.chromeVisible
-                iconName: "close"
-                accessibleLabel: "Oynatıcıyı kapat"
-                onHoveredChanged: if (hovered) player.interact()
-                onClicked: player.close()
-            }
-            Rectangle {
-                objectName: "playerLiveBadge"
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 24
-                visible: player.live && controlsWindow.chromeVisible
-                width: liveLabel.implicitWidth + 36
-                height: 27
-                radius: height / 2
-                color: "#73000000"
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 7
-                    Rectangle { width: 7; height: 7; radius: 3.5; color: "#FF3545"; anchors.verticalCenter: parent.verticalCenter }
-                    Text { id: liveLabel; text: "CANLI"; color: "white"; font.family: "Segoe UI"; font.pixelSize: 11; font.weight: Font.Bold }
+                RowLayout {
+                    id: heading
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.topMargin: 20
+                    anchors.leftMargin: 26
+                    anchors.rightMargin: 26
+                    spacing: 14
+                    PlayerToolButton {
+                        objectName: "playerCloseAction"
+                        iconName: "previousChannel"
+                        accessibleLabel: "Oynatıcıyı kapat"
+                        onHoveredChanged: if (hovered) player.interact()
+                        onClicked: player.close()
+                    }
+                    ColumnLayout {
+                        spacing: 4
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Text {
+                            objectName: "playerTitle"
+                            text: player.title
+                            textFormat: Text.PlainText
+                            color: "white"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 22
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: -0.4
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        RowLayout {
+                            objectName: "playerLiveBadge"
+                            visible: player.live
+                            spacing: 6
+                            Layout.fillWidth: true
+                            Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: "#FF5261" }
+                            Text {
+                                text: "Canlı"
+                                font.family: "Segoe UI"
+                                font.pixelSize: 13
+                                color: "#D1FFFFFF"
+                            }
+                            Text {
+                                text: videoWindow.currentProgramme.title ? "·  " + videoWindow.currentProgramme.title : ""
+                                textFormat: Text.PlainText
+                                color: "#D1FFFFFF"
+                                font.family: "Segoe UI"
+                                font.pixelSize: 13
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Text {
+                            visible: player.item.kind === "episode"
+                            text: player.item.season + ". sezon · " + player.item.episode + ". bölüm"
+                            color: "#BFFFFFFF"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+                    PlayerToolButton {
+                        objectName: "playerFavoriteAction"
+                        property bool favorite: { repository.libraryRevision; return !!player.item.id && repository.isFavorite(player.item) }
+                        iconName: favorite ? "heartFilled" : "heart"
+                        iconColor: favorite ? "#FF5261" : "white"
+                        accessibleLabel: favorite ? "Listemden çıkar" : "Listeme ekle"
+                        onHoveredChanged: if (hovered) player.interact()
+                        onClicked: { repository.toggleFavorite(player.item); player.interact() }
+                    }
                 }
             }
             Column {
                 anchors.centerIn: parent
-                spacing: 17
+                spacing: 14
                 visible: player.loading || !!player.error
                 BusyIndicator {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -257,23 +355,40 @@ Window {
                     palette.dark: "white"
                     Accessible.name: "Yayın açılıyor"
                 }
-                PlayerIcon { anchors.horizontalCenter: parent.horizontalCenter; width: 34; height: 34; name: "playBlocked"; ink: "#99FFFFFF"; visible: !!player.error }
+                PlayerIcon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 34
+                    height: 34
+                    name: "playBlocked"
+                    ink: "#B8B1B6"
+                    visible: !!player.error
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !!player.error
+                    text: "Oynatma durdu"
+                    color: "#F9F6F3"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 19
+                    font.weight: Font.DemiBold
+                }
                 Text {
                     text: player.error
+                    textFormat: Text.PlainText
                     visible: !!player.error
-                    color: "white"
+                    color: "#B8B1B6"
                     font.family: "Segoe UI"
-                    font.pixelSize: 16
+                    font.pixelSize: 14
                     wrapMode: Text.WordWrap
                     width: Math.min(410, controlsWindow.width - 80)
                     horizontalAlignment: Text.AlignHCenter
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 12
+                    spacing: 9
                     visible: !!player.error
+                    ActionButton { text: "Tekrar dene"; prominent: true; onClicked: repository.refreshPlayback(player.item) }
                     ActionButton { text: "Geri dön"; onClicked: player.close() }
-                    ActionButton { text: "Tekrar dene"; light: true; onClicked: repository.refreshPlayback(player.item) }
                 }
             }
             Rectangle {
@@ -282,22 +397,33 @@ Window {
                 anchors.rightMargin: 28
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 150
-                width: 320
-                height: continuationContent.implicitHeight + 44
-                radius: 18
-                color: "#ED29292B"
-                border.color: "#29FFFFFF"
+                width: 310
+                height: continuationContent.implicitHeight + 36
+                radius: 12
+                color: "#1C1A1D"
+                border.color: "#1FFFFFFF"
                 ColumnLayout {
                     id: continuationContent
                     anchors.fill: parent
-                    anchors.margins: 22
+                    anchors.margins: 18
                     spacing: 12
-                    Text { text: "Sonraki bölüm " + player.nextCountdown + " saniye içinde"; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13 }
+                    RowLayout {
+                        spacing: 6
+                        PlayerIcon { name: "next"; ink: "#B8B1B6"; implicitWidth: 16; implicitHeight: 16 }
+                        Text {
+                            text: player.nextCountdown + " sn içinde sonraki bölüm"
+                            color: "#B8B1B6"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
+                    }
                     Text {
                         text: player.nextItem.title || "Sonraki bölüm"
-                        color: "white"
+                        textFormat: Text.PlainText
+                        color: "#F9F6F3"
                         font.family: "Segoe UI"
-                        font.pixelSize: 14
+                        font.pixelSize: 18
                         font.weight: Font.DemiBold
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
@@ -305,8 +431,8 @@ Window {
                         Layout.fillWidth: true
                     }
                     RowLayout {
-                        spacing: 10
-                        ActionButton { text: "Şimdi izle"; light: true; onClicked: player.playNext() }
+                        spacing: 8
+                        ActionButton { text: "Şimdi izle"; prominent: true; onClicked: player.playNext() }
                         ActionButton { text: "İptal"; onClicked: player.cancelNext() }
                     }
                 }
@@ -315,8 +441,11 @@ Window {
                 id: footer
                 anchors.bottom: parent.bottom
                 width: parent.width
-                height: footerContents.implicitHeight + 59
-                visible: controlsWindow.chromeVisible
+                height: footerContents.implicitHeight + 51
+                visible: opacity > 0
+                enabled: controlsWindow.chromeVisible
+                opacity: controlsWindow.chromeVisible ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutQuad } }
                 Rectangle {
                     anchors.fill: parent
                     gradient: Gradient {
@@ -329,15 +458,15 @@ Window {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.leftMargin: 28
-                    anchors.rightMargin: 28
-                    anchors.bottomMargin: 24
-                    spacing: 17
+                    anchors.leftMargin: 26
+                    anchors.rightMargin: 26
+                    anchors.bottomMargin: 17
+                    spacing: 9
                     RowLayout {
                         visible: !player.live
                         Layout.fillWidth: true
-                        spacing: 13
-                        Text { text: videoWindow.clock(timeline.pressed ? timeline.value : player.positionMs); color: "white"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                        spacing: 12
+                        Text { text: videoWindow.clock(timeline.pressed ? timeline.value : player.positionMs); color: "white"; font.family: "Segoe UI"; font.pixelSize: 13; font.features: { "tnum": 1 } }
                         PlayerSlider {
                             id: timeline
                             objectName: "playerTimeline"
@@ -345,6 +474,7 @@ Window {
                             from: 0
                             to: Math.max(1, player.durationMs)
                             stepSize: 10000
+                            tint: "#FF5261"
                             property real pendingSeek: 0
                             Binding {
                                 target: timeline
@@ -357,6 +487,7 @@ Window {
                             Accessible.name: "Oynatma konumu"
                             onMoved: {
                                 pendingSeek = value
+                                if (player.nextCountdown > 0) player.cancelNext()
                                 player.interact()
                                 if (!pressed) player.seek(Math.round(pendingSeek))
                             }
@@ -366,158 +497,144 @@ Window {
                                 player.interact()
                             }
                         }
-                        Text { text: videoWindow.clock(player.durationMs); color: "#99FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                        Text { text: videoWindow.clock(player.durationMs); color: "#B8FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13; font.features: { "tnum": 1 } }
                     }
                     RowLayout {
+                        id: tools
+                        objectName: "playerTools"
                         Layout.fillWidth: true
-                        spacing: 20
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            spacing: 5
-                            Text {
-                                objectName: "playerTitle"
-                                text: player.title
-                                color: "white"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 23
-                                font.weight: Font.DemiBold
-                                wrapMode: Text.WordWrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                            Text {
-                                visible: player.live || player.item.kind === "episode"
-                                text: player.live ? videoWindow.currentProgramme.title || "Canlı yayın" : player.item.season + ". Sezon · " + player.item.episode + ". Bölüm"
-                                color: "#B3FFFFFF"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
+                        spacing: 8
+                        PlayerToolButton {
+                            objectName: "playerPlaybackAction"
+                            prominent: true
+                            iconName: player.playing ? "pause" : "play"
+                            accessibleLabel: player.playing ? "Duraklat" : "Oynat"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: videoWindow.togglePlayback()
+                        }
+                        PlayerToolButton {
+                            objectName: "playerPreviousChannelAction"
+                            visible: player.live
+                            iconName: "previousChannel"
+                            accessibleLabel: "Önceki kanal"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: videoWindow.changeChannel(-1)
+                        }
+                        PlayerToolButton {
+                            objectName: "playerNextChannelAction"
+                            visible: player.live
+                            iconName: "nextChannel"
+                            accessibleLabel: "Sonraki kanal"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: videoWindow.changeChannel(1)
+                        }
+                        PlayerToolButton {
+                            objectName: "playerSeekBackAction"
+                            visible: !player.live
+                            enabled: player.durationMs > 0
+                            iconName: "seekBack"
+                            accessibleLabel: "10 saniye geri sar"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: videoWindow.seekBy(-10)
+                        }
+                        PlayerToolButton {
+                            objectName: "playerSeekAheadAction"
+                            visible: !player.live
+                            enabled: player.durationMs > 0
+                            iconName: "seekAhead"
+                            accessibleLabel: "10 saniye ileri sar"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: videoWindow.seekBy(10)
+                        }
+                        PlayerToolButton {
+                            objectName: "playerNextEpisodeAction"
+                            visible: player.item.kind === "episode" && !!player.nextItem.id
+                            iconName: "next"
+                            accessibleLabel: "Sonraki bölüm"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: player.playNext()
                         }
                         Row {
-                            id: tools
-                            objectName: "playerTools"
-                            spacing: 8
-                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 2
                             PlayerToolButton {
-                                objectName: "playerPlaybackAction"
-                                visible: player.live
-                                iconName: player.playing ? "pause" : "play"
-                                accessibleLabel: player.playing ? "Duraklat" : "Oynat"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: { player.togglePause(); player.interact() }
-                            }
-                            PlayerToolButton {
-                                objectName: "playerPreviousChannelAction"
-                                visible: player.live
-                                iconName: "previousChannel"
-                                accessibleLabel: "Önceki kanal"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: player.switchChannel(-1)
-                            }
-                            PlayerToolButton {
-                                objectName: "playerNextChannelAction"
-                                visible: player.live
-                                iconName: "nextChannel"
-                                accessibleLabel: "Sonraki kanal"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: player.switchChannel(1)
-                            }
-                            PlayerToolButton {
-                                objectName: "playerFavoriteAction"
-                                property bool favorite: { repository.libraryRevision; return !!player.item.id && repository.isFavorite(player.item) }
-                                iconName: favorite ? "heartFilled" : "heart"
-                                iconColor: favorite ? "#FF3545" : "white"
-                                accessibleLabel: favorite ? "Favorilerden çıkar" : "Favorilere ekle"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: { repository.toggleFavorite(player.item); player.interact() }
-                            }
-                            PlayerToolButton {
-                                objectName: "playerNextEpisodeAction"
-                                visible: !!player.nextItem.id
-                                iconName: "next"
-                                accessibleLabel: "Sonraki bölüm"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: player.playNext()
-                            }
-                            Row {
-                                spacing: 4
-                                PlayerToolButton {
-                                    objectName: "playerMuteAction"
-                                    iconName: player.muted || player.volume === 0 ? "muted" : "volume"
-                                    accessibleLabel: player.muted ? "Sesi aç" : "Sesi kapat"
-                                    onHoveredChanged: if (hovered) player.interact()
-                                    onClicked: { player.setMuted(!player.muted); player.interact() }
-                                }
-                                PlayerSlider {
-                                    id: volumeSlider
-                                    objectName: "playerVolume"
-                                    width: 65
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    from: 0
-                                    to: 100
-                                    stepSize: 1
-                                    value: player.volume
-                                    Accessible.name: "Ses seviyesi"
-                                    onMoved: { player.setVolume(Math.round(value)); player.interact() }
-                                }
-                            }
-                            PlayerToolButton {
-                                id: audioButton
-                                objectName: "playerAudioAction"
-                                iconName: "audio"
-                                accessibleLabel: "Ses parçaları"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: controlsWindow.openPanel(audioMenu, this)
-                            }
-                            PlayerToolButton {
-                                id: subtitleButton
-                                objectName: "playerSubtitleAction"
-                                iconName: "subtitles"
-                                accessibleLabel: "Altyazılar"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: controlsWindow.openPanel(subtitleMenu, this)
-                            }
-                            PlayerToolButton {
-                                id: episodeButton
-                                objectName: "playerEpisodesAction"
-                                visible: player.item.kind === "episode"
-                                iconName: "episodes"
-                                accessibleLabel: "Sezonlar ve bölümler"
+                                objectName: "playerMuteAction"
+                                property bool silent: player.muted || player.volume === 0
+                                iconName: silent ? "muted" : "volume"
+                                accessibleLabel: silent ? "Sesi aç" : "Sesi kapat"
                                 onHoveredChanged: if (hovered) player.interact()
                                 onClicked: {
-                                    if (!videoWindow.episodeItems.length && player.item.seriesID)
-                                        repository.showSeries({ id: player.item.seriesID, kind: "series", title: player.item.seriesTitle || player.title, scope: player.item.scope })
-                                    controlsWindow.openPanel(episodeMenu, this)
+                                    if (!player.volume) videoWindow.adjustVolume(videoWindow.lastVolume)
+                                    else player.setMuted(!player.muted)
                                 }
                             }
-                            PlayerToolButton {
-                                id: guideButton
-                                objectName: "playerGuideAction"
-                                visible: player.live
-                                iconName: "guide"
-                                accessibleLabel: "Yayın akışı"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: controlsWindow.openPanel(guidePanel, this)
+                            PlayerSlider {
+                                id: volumeSlider
+                                objectName: "playerVolume"
+                                width: 64
+                                anchors.verticalCenter: parent.verticalCenter
+                                from: 0
+                                to: 100
+                                stepSize: 1
+                                value: player.volume
+                                Accessible.name: "Ses seviyesi"
+                                onMoved: videoWindow.adjustVolume(value)
                             }
-                            PlayerToolButton {
-                                id: settingsButton
-                                objectName: "playerSettingsAction"
-                                iconName: "settings"
-                                accessibleLabel: "Oynatıcı ayarları"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: controlsWindow.openPanel(settingsPanel, this)
+                        }
+                        Item { Layout.fillWidth: true; Layout.minimumWidth: 4 }
+                        PlayerToolButton {
+                            id: audioButton
+                            objectName: "playerAudioAction"
+                            iconName: "audio"
+                            accessibleLabel: "Ses parçaları"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: controlsWindow.openPanel(audioMenu, this)
+                        }
+                        PlayerToolButton {
+                            id: subtitleButton
+                            objectName: "playerSubtitleAction"
+                            iconName: "subtitles"
+                            accessibleLabel: "Altyazılar"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: controlsWindow.openPanel(subtitleMenu, this)
+                        }
+                        PlayerToolButton {
+                            id: episodeButton
+                            objectName: "playerEpisodesAction"
+                            visible: player.item.kind === "episode"
+                            iconName: "episodes"
+                            accessibleLabel: "Sezonlar ve bölümler"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: {
+                                const item = player.item
+                                const detail = repository.seriesDetail
+                                if (item.seriesID && (!detail.series || String(detail.series.id) !== String(item.seriesID)))
+                                    repository.showSeries({ id: item.seriesID, kind: "series", title: item.seriesTitle || player.title, scope: item.scope })
+                                controlsWindow.openPanel(episodeMenu, this)
                             }
-                            PlayerToolButton {
-                                objectName: "playerFullscreenAction"
-                                iconName: player.fullScreen ? "exitFullscreen" : "fullscreen"
-                                accessibleLabel: player.fullScreen ? "Tam ekrandan çık" : "Tam ekran"
-                                onHoveredChanged: if (hovered) player.interact()
-                                onClicked: { player.setFullScreen(!player.fullScreen); player.interact() }
-                            }
+                        }
+                        PlayerToolButton {
+                            id: guideButton
+                            objectName: "playerGuideAction"
+                            visible: player.live
+                            iconName: "guide"
+                            accessibleLabel: "Yayın akışı"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: controlsWindow.openPanel(guidePanel, this)
+                        }
+                        PlayerToolButton {
+                            id: settingsButton
+                            objectName: "playerSettingsAction"
+                            iconName: "settings"
+                            accessibleLabel: "Oynatıcı ayarları"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: controlsWindow.openPanel(settingsPanel, this)
+                        }
+                        PlayerToolButton {
+                            objectName: "playerFullscreenAction"
+                            iconName: player.fullScreen ? "exitFullscreen" : "fullscreen"
+                            accessibleLabel: player.fullScreen ? "Tam ekrandan çık" : "Tam ekran"
+                            onHoveredChanged: if (hovered) player.interact()
+                            onClicked: player.setFullScreen(!player.fullScreen)
                         }
                     }
                 }
@@ -562,30 +679,10 @@ Window {
                     onObjectRemoved: (index, object) => subtitleMenu.removeItem(object)
                 }
             }
-            PlayerMenu {
+            PlayerEpisodes {
                 id: episodeMenu
                 parent: controlsWindow.contentItem
                 objectName: "playerEpisodeMenu"
-                title: "Bölümler"
-                width: 370
-                implicitHeight: 370
-                PlayerMenuItem { visible: !videoWindow.episodeItems.length; height: visible ? implicitHeight : 0; enabled: false; text: repository.busy ? "Bölümler yükleniyor…" : repository.error || "Kullanılabilir bölüm bulunamadı." }
-                Instantiator {
-                    model: videoWindow.episodeItems
-                    delegate: PlayerMenuItem {
-                        required property var modelData
-                        required property int index
-                        leadingText: modelData.season + "·" + modelData.episode
-                        text: modelData.title
-                        checkable: true
-                        checked: String(player.item.id) === String(modelData.id)
-                        selectionIcon: "audio"
-                        selectionColor: "#FF3545"
-                        onTriggered: { player.cancelNext(); repository.playItem(modelData) }
-                    }
-                    onObjectAdded: (index, object) => episodeMenu.insertItem(index + 1, object)
-                    onObjectRemoved: (index, object) => episodeMenu.removeItem(object)
-                }
             }
             Popup {
                 id: settingsPanel
@@ -593,17 +690,17 @@ Window {
                 objectName: "playerSettingsMenu"
                 popupType: Popup.Item
                 width: 350
-                padding: 22
+                padding: 20
                 focus: true
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                background: Rectangle { radius: 12; color: "#F2222224"; border.color: "#29FFFFFF" }
+                background: Rectangle { radius: 12; color: "#1C1A1D"; border.color: "#1FFFFFFF" }
                 contentItem: ColumnLayout {
                     spacing: 20
-                    Text { text: "Oynatıcı"; color: "white"; font.family: "Segoe UI"; font.pixelSize: 18; font.weight: Font.Bold }
+                    Text { text: "Oynatıcı"; color: "#F9F6F3"; font.family: "Segoe UI"; font.pixelSize: 16; font.weight: Font.Bold }
                     ColumnLayout {
                         visible: !player.live
                         spacing: 9
-                        Text { text: "Oynatma hızı"; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13 }
+                        Text { text: "Oynatma hızı"; color: "#B8B1B6"; font.family: "Segoe UI"; font.pixelSize: 13 }
                         RowLayout {
                             spacing: 5
                             Repeater {
@@ -611,7 +708,7 @@ Window {
                                 PlayerChoice {
                                     required property real modelData
                                     objectName: "playerRate-" + modelData
-                                    text: modelData + "×"
+                                    text: String(modelData).replace(".", ",") + "×"
                                     selected: player.rate === modelData
                                     onClicked: { player.setRate(modelData); player.interact() }
                                 }
@@ -620,7 +717,7 @@ Window {
                     }
                     ColumnLayout {
                         spacing: 9
-                        Text { text: "Görüntü oranı"; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13 }
+                        Text { text: "Görüntü oranı"; color: "#B8B1B6"; font.family: "Segoe UI"; font.pixelSize: 13 }
                         RowLayout {
                             spacing: 8
                             Repeater {
@@ -638,10 +735,20 @@ Window {
                     RowLayout {
                         visible: player.live
                         spacing: 12
-                        Text { text: "Ses"; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13 }
-                        PlayerSlider { Layout.fillWidth: true; from: 0; to: 100; value: player.volume; Accessible.name: "Ses seviyesi"; onMoved: player.setVolume(Math.round(value)) }
+                        Text { text: "Ses"; color: "#B8B1B6"; font.family: "Segoe UI"; font.pixelSize: 13 }
+                        PlayerSlider { Layout.fillWidth: true; from: 0; to: 100; value: player.volume; Accessible.name: "Ses seviyesi"; onMoved: videoWindow.adjustVolume(value) }
                     }
-                    Text { text: "Boşluk: duraklat / oynat\n← →: 10 saniye sar · Esc: geri"; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#1FFFFFFF" }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "Boşluk  Oynat / duraklat"; color: "#B8B1B6"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                            Item { Layout.fillWidth: true }
+                            Text { text: player.live ? "↑ ↓  Kanal değiştir" : "← →  10 sn sar"; color: "#B8B1B6"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                        }
+                    }
                 }
             }
             Popup {
@@ -649,34 +756,84 @@ Window {
                 parent: controlsWindow.contentItem
                 objectName: "playerGuideMenu"
                 popupType: Popup.Item
-                width: 370
-                height: repository.programmes.length ? 370 : 150
-                padding: 20
+                width: 352
+                height: repository.programmes.length ? 330 : 118
+                padding: 18
                 focus: true
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                background: Rectangle { radius: 12; color: "#F2222224"; border.color: "#29FFFFFF" }
+                background: Rectangle { radius: 12; color: "#1C1A1D"; border.color: "#1FFFFFFF" }
                 contentItem: ColumnLayout {
-                    spacing: 14
-                    Text { text: "Yayın akışı"; color: "white"; font.family: "Segoe UI"; font.pixelSize: 18; font.weight: Font.Bold }
-                    Text { visible: !repository.programmes.length; text: "Bu kanal için yayın bilgisi bulunamadı."; color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.fillHeight: true }
+                    spacing: 12
+                    Text { text: "Yayın akışı"; color: "#F9F6F3"; font.family: "Segoe UI"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#1FFFFFFF" }
+                    Text {
+                        visible: !repository.programmes.length
+                        text: "Bu kanal için yayın akışı bilgisi bulunmuyor."
+                        color: "#B8B1B6"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                    }
                     ListView {
                         visible: repository.programmes.length > 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        spacing: 18
-                        model: repository.programmes
+                        activeFocusOnTab: true
+                        spacing: 2
+                        model: guidePanel.visible ? repository.programmes : []
                         ScrollIndicator.vertical: ScrollIndicator {}
-                        delegate: RowLayout {
+                        delegate: Rectangle {
+                            id: slot
                             required property var modelData
+                            readonly property bool current: modelData.startsAt <= videoWindow.guideTime && modelData.endsAt > videoWindow.guideTime
+                            readonly property date startTime: new Date(modelData.startsAt)
                             width: ListView.view.width
-                            spacing: 14
-                            Text { text: new Date(modelData.startsAt).toLocaleTimeString(Qt.locale("tr_TR"), "HH:mm"); color: "#B3FFFFFF"; font.family: "Segoe UI"; font.pixelSize: 12; Layout.alignment: Qt.AlignTop }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 5
-                                Text { text: modelData.title; color: "white"; font.family: "Segoe UI"; font.pixelSize: 13; font.weight: Font.Medium; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                                Text { text: "Şimdi yayında"; visible: modelData.startsAt <= Date.now() && modelData.endsAt > Date.now(); color: "#FF3545"; font.family: "Segoe UI"; font.pixelSize: 12 }
+                            height: listing.implicitHeight + 20
+                            color: current ? "#12F9F6F3" : "transparent"
+                            radius: 6
+                            RowLayout {
+                                id: listing
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 14
+                                ColumnLayout {
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.minimumWidth: 62
+                                    spacing: 3
+                                    Text {
+                                        text: slot.startTime.toLocaleTimeString(Qt.locale("tr_TR"), "HH:mm")
+                                        color: slot.current ? "#F9F6F3" : "#B8B1B6"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Text {
+                                        visible: slot.startTime.toDateString() !== new Date(videoWindow.guideTime).toDateString()
+                                        text: slot.startTime.toLocaleDateString(Qt.locale("tr_TR"), "d MMM")
+                                        color: "#B8B1B6"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 11
+                                    }
+                                }
+                                Text {
+                                    text: slot.modelData.title
+                                    textFormat: Text.PlainText
+                                    color: "#F9F6F3"
+                                    font.family: "Segoe UI"
+                                    font.pixelSize: 13
+                                    font.weight: slot.current ? Font.DemiBold : Font.Normal
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                }
+                                RowLayout {
+                                    visible: slot.current
+                                    spacing: 5
+                                    PlayerIcon { name: "broadcast"; ink: "#FF5261"; implicitWidth: 14; implicitHeight: 14 }
+                                    Text { text: "Yayında"; color: "#FF5261"; font.family: "Segoe UI"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                }
                             }
                         }
                     }

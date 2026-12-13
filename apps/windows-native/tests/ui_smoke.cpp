@@ -137,7 +137,7 @@ class FixtureServer final : public QTcpServer {
             else if (action == "get_vod_streams") {
                 QJsonArray movies;
                 const QStringList titles{"Fısıltı Adam (2026)","Telaşlı Baba (2026)","Örümcek-Adam: Yepyeni Bir Gün (2026)","Avengers: Endgame (2019)","Harry Potter ve Felsefe Taşı (2001)","Iron Man (2008)"};
-                for (int index=0; index<60; ++index) movies.append(QJsonObject{{"stream_id",100+index},{"name",index<titles.size()?titles[index]:QString("Arşiv doğrulaması %1 (2025)").arg(index)},{"category_id",index==4?"2":"1"},{"container_extension","mp4"},{"stream_icon",QString("https://fixture.invalid/movie-%1.jpg").arg(index%3)},{"plot","Yerel arayüz doğrulaması için mevcut test kataloğu kaydı."}});
+                for (int index=0; index<60; ++index) movies.append(QJsonObject{{"stream_id",100+index},{"name",index<titles.size()?titles[index]:QString("Arşiv doğrulaması %1 (2025)").arg(index)},{"category_id",index==4?"2":"1"},{"container_extension","mp4"},{"stream_icon",QString("https://fixture.invalid/movie-%1.jpg").arg(index<2 ? 1-index : index%3)},{"plot","Yerel arayüz doğrulaması için mevcut test kataloğu kaydı."}});
                 value = movies;
             } else if (action == "get_series") value = QJsonArray{
                 QJsonObject{{"series_id","201"},{"name","Şebeke (2023)"},{"category_id","1"},{"cover","https://fixture.invalid/series.jpg"},{"plot","Sezon ve bölüm seçimi için yerel doğrulama kaydı."}},
@@ -225,10 +225,10 @@ bool homeAtTop(QQuickWindow *window) {
     auto title=visual(window->contentItem(),"routeHeading"),hero=visual(window->contentItem(),"catalogHero"),page=visual(window->contentItem(),"browsePage");
     if(!title||!hero||!page||!title->isVisible()||!hero->isVisible()||page->property("pendingReset").toBool())return false;
     const auto titleY=title->mapToScene(QPointF()).y(),heroY=hero->mapToScene(QPointF()).y();
-    return titleY>=66&&titleY<=150&&heroY>titleY&&heroY<270&&hero->height()>250;
+    return titleY>=20&&titleY<=100&&heroY>titleY&&heroY<270&&hero->height()>=242;
 }
 bool readableSelectIndicator(QQuickItem *parent) {
-    if(parent->objectName()=="selectIndicator"&&parent->isVisible()&&parent->property("stroke").value<QColor>()==QColor("#A7B0BE"))return true;
+    if(parent->objectName()=="selectIndicator"&&parent->isVisible()&&parent->property("stroke").value<QColor>()==QColor("#b8b1b6"))return true;
     for(auto child:parent->childItems())if(readableSelectIndicator(child))return true;
     return false;
 }
@@ -315,23 +315,59 @@ bool focusedPlayerControls(QQuickWindow *root,QQuickWindow *video,QQuickWindow *
     evidence={{"subtitleFocused",subtitleFocused},{"subtitleOwnsKeys",QJsonValue::fromVariant(subtitleOwned)},{"subtitleSpaceOpened",opened},{"volumeFocused",volumeFocused},{"volumeBefore",30},{"volumeAfterRight",rightVolume},{"timelineArrowSeeks",player.hasVideoFrame()?QJsonValue(timelineKeys):QJsonValue()},{"timelinePositionBefore",timelineBefore},{"timelinePositionAfter",timelineAfter},{"timelineSliderValue",timelineValue},{"mainWindowActive",mainActive},{"ownsWindowDuringBackground",QJsonValue::fromVariant(ownedBackground)},{"backgroundKeysIgnored",backgroundKeysIgnored},{"surfaceSpaceTogglesPlayback",player.hasVideoFrame()?QJsonValue(surfaceSpace):QJsonValue()},{"nativeSurfaceKeysChecked",player.hasVideoFrame()}};
     return subtitleFocused&&opened&&volumeFocused&&rightVolume>30&&timelineKeys&&mainActive&&backgroundKeysIgnored&&surfaceSpace&&player.active();
 }
-bool playerChromeParity(QQuickWindow *overlay,DesktopPlayer &player,QJsonObject &evidence) {
-    player.interact();QTest::qWait(80);
-    const auto close=visual(overlay->contentItem(),"playerCloseAction"),title=visual(overlay->contentItem(),"playerTitle"),tools=visual(overlay->contentItem(),"playerTools");
-    if(!close||!title||!tools) { evidence["missingChrome"]=true;return false; }
-    const auto closePosition=close->mapToScene(QPointF()),titlePosition=title->mapToScene(QPointF()),toolsPosition=tools->mapToScene(QPointF());
-    const bool hierarchy=qAbs(closePosition.x()-24)<2&&qAbs(closePosition.y()-24)<2&&qAbs(titlePosition.x()-28)<2&&titlePosition.y()>overlay->height()-120&&toolsPosition.y()>overlay->height()-90&&qAbs(toolsPosition.x()+tools->width()-(overlay->width()-28))<2&&titlePosition.x()+title->width()+18<=toolsPosition.x();
-    bool iconTargets=true;QJsonArray buttons;
-    for(const auto &name:QStringList{"playerCloseAction","playerFavoriteAction","playerAudioAction","playerSubtitleAction","playerSettingsAction","playerFullscreenAction"}) {
-        const auto action=visual(overlay->contentItem(),name);
-        const bool valid=action&&action->isVisible()&&qAbs(action->width()-36)<1&&qAbs(action->height()-36)<1&&action->property("text").toString().isEmpty()&&!action->property("accessibleLabel").toString().isEmpty();
-        iconTargets=iconTargets&&valid;buttons.append(QJsonObject{{"name",name},{"valid",valid}});
+bool playerChromeParity(QQuickWindow *overlay, DesktopPlayer &player, QJsonObject &evidence) {
+    player.interact();
+    QTest::qWait(180);
+    auto item = [overlay](const QString &name) { return visual(overlay->contentItem(), name); };
+    const auto close = item("playerCloseAction"), title = item("playerTitle"), favorite = item("playerFavoriteAction");
+    const auto tools = item("playerTools"), play = item("playerPlaybackAction"), audio = item("playerAudioAction");
+    const auto fullscreen = item("playerFullscreenAction"), timeline = item("playerTimeline"), volume = item("playerVolume");
+    if (!close || !title || !favorite || !tools || !play || !audio || !fullscreen || !timeline || !volume) {
+        evidence["missingChrome"] = true;
+        return false;
     }
-    const auto timeline=visual(overlay->contentItem(),"playerTimeline"),volume=visual(overlay->contentItem(),"playerVolume");
-    const bool sliderOrder=player.live()||timeline&&timeline->mapToScene(QPointF()).y()<titlePosition.y();
-    const bool compactVolume=volume&&qAbs(volume->width()-65)<1;
-    evidence={{"bottomTitleAndTools",hierarchy},{"iconTargets",buttons},{"timelineAboveTitle",sliderOrder},{"compactVolume",compactVolume},{"titleY",titlePosition.y()},{"toolsY",toolsPosition.y()},{"windowHeight",overlay->height()}};
-    return hierarchy&&iconTargets&&sliderOrder&&compactVolume;
+    auto bounds = [](QQuickItem *control) {
+        return QRectF(control->mapToScene(QPointF()), QSizeF(control->width(), control->height()));
+    };
+    const auto back = bounds(close), heading = bounds(title), heart = bounds(favorite), bar = bounds(tools);
+    const auto primary = bounds(play), secondary = bounds(audio), last = bounds(fullscreen), sound = bounds(volume);
+    const bool header = qAbs(back.left()-26)<2 && back.top()>=19 && back.bottom()<110
+        && heading.top()>=19 && heading.bottom()<110 && qAbs(heading.left()-back.right()-14)<2
+        && heading.right()+12<=heart.left() && qAbs(heart.right()-(overlay->width()-26))<2
+        && qAbs(heart.top()-back.top())<2 && title->property("text").toString()==player.title();
+    const bool footer = qAbs(bar.bottom()-(overlay->height()-17))<2 && qAbs(primary.left()-26)<2
+        && primary.right()<sound.left() && sound.right()<secondary.left() && secondary.right()<last.left()
+        && qAbs(last.right()-(overlay->width()-26))<2 && qAbs(last.center().y()-primary.center().y())<2;
+    const bool timelineOrder = player.live() ? !timeline->isVisible()
+        : timeline->isVisible() && bounds(timeline).bottom()<bar.top() && bounds(timeline).top()>bar.top()-50;
+    const bool episode = player.item().value("kind")=="episode";
+    const bool hasNext = episode && !player.nextItem().value("id").toString().isEmpty();
+    bool iconTargets = true;
+    QJsonArray buttons;
+    auto check = [&](const QString &name, bool expected=true, int size=34) {
+        const auto action = item(name);
+        const bool valid = action && action->isVisible()==expected && (!expected ||
+            (qAbs(action->width()-size)<1 && qAbs(action->height()-size)<1
+             && action->property("text").toString().isEmpty() && !action->property("iconName").toString().isEmpty()
+             && !action->property("accessibleLabel").toString().isEmpty()));
+        iconTargets = iconTargets && valid;
+        buttons.append(QJsonObject{{"name",name},{"expectedVisible",expected},{"valid",valid}});
+    };
+    for (const auto &name : QStringList{"playerCloseAction","playerFavoriteAction","playerAudioAction",
+             "playerSubtitleAction","playerSettingsAction","playerFullscreenAction","playerMuteAction"}) check(name);
+    check("playerPlaybackAction",true,40);
+    check("playerSeekBackAction",!player.live());
+    check("playerSeekAheadAction",!player.live());
+    check("playerPreviousChannelAction",player.live());
+    check("playerNextChannelAction",player.live());
+    check("playerGuideAction",player.live());
+    check("playerEpisodesAction",episode);
+    check("playerNextEpisodeAction",hasNext);
+    const bool compactVolume = volume->isVisible() && qAbs(sound.width()-64)<1;
+    evidence = {{"topTitleAndFavorite",header},{"splitPlaybackTools",footer},{"iconTargets",buttons},
+                {"timelineAboveTools",timelineOrder},{"compactVolume",compactVolume},{"titleY",heading.top()},
+                {"toolsY",bar.top()},{"windowHeight",overlay->height()}};
+    return header && footer && iconTargets && timelineOrder && compactVolume;
 }
 bool minimumPlayerChrome(QQuickWindow *video,QQuickWindow *overlay,DesktopPlayer &player,const QString &output,QJsonObject &evidence) {
     const bool fullscreen=player.fullScreen();const auto previousSize=video->size();
@@ -502,7 +538,7 @@ int main(int argc,char **argv) {
     if(!capture(root,QDir(output).filePath("home.png")))return finish("Home screenshot failed",9);
     if(!homeAtTop(root))return finish("Initial home shifted after settling",9);
     if(!click(root,"nav-live"))return finish("Live navigation failed",10);
-    if(!until([&]{return !repository.busy()&&repository.items().size()>=10&&repository.items().first().toMap()["kind"]=="live";}))return finish("Live catalog failed",10);
+    if(!until([&]{return !repository.busy()&&repository.rowCount()>=12&&!repository.items().isEmpty()&&repository.items().first().toMap()["kind"]=="live";}))return finish("Live catalog failed",10);
     if(!capture(root,QDir(output).filePath("live.png")))return finish("Live screenshot failed",11);
     if(!click(root,"categoryAction"))return finish("Category panel action failed",11);
     if(!until([&]{auto list=visual(root->contentItem(),"categoryList");return list&&list->isVisible()&&list->property("count").toInt()>1;}))return finish("Category panel list failed",11);
@@ -513,12 +549,27 @@ int main(int argc,char **argv) {
     if(!until([&]{return repository.isFavorite(channel);}))return finish("Favorite action failed",12);
     if(!click(root,"nav-home")||!until([&]{return repository.route()=="home"&&homeAtTop(root);}))return finish("Archive-to-home scroll reset failed",12);
     if(!capture(root,QDir(output).filePath("home-return.png"))||!homeAtTop(root))return finish("Archive-to-home position shifted",12);
+    if(!click(root,"categoryAction")||!until([&]{auto list=visual(root->contentItem(),"categoryList");return list&&list->isVisible()&&list->property("count").toInt()>1;}))return finish("Home category panel did not open",84);
+    if(!capture(root,QDir(output).filePath("home-categories.png")))return finish("Home category screenshot failed",84);
+    QTest::keyClick(root,Qt::Key_Escape);
+    QTest::qWait(120);
+    if(!click(root,"sidebarSearch")||!until([&]{auto field=visual(root->contentItem(),"quickSearchInput");return field&&field->hasActiveFocus();}))return finish("Sidebar search did not receive focus",84);
+    auto quick=visual(root->contentItem(),"quickSearchInput");
+    quick->setProperty("text",QString::fromUtf8("Fısıltı"));
+    QMetaObject::invokeMethod(quick,"textEdited");
+    if(!until([&]{auto results=visual(root->contentItem(),"quickSearchResults");return results&&results->property("count").toInt()==1;}))return finish("Sidebar search did not match",84);
+    if(!capture(root,QDir(output).filePath("quick-search.png")))return finish("Sidebar search screenshot failed",84);
+    QTest::keyClick(root,Qt::Key_Escape);
+    QTest::qWait(120);
+    if(repository.route()!="home"||!repository.query().isEmpty())return finish("Sidebar search changed home filters",84);
     if(!search(root,"Işık"))return finish("Search input failed",13);
     if(!until([&]{return repository.items().isEmpty();}))return finish("Empty search did not settle",13);
     if(!capture(root,QDir(output).filePath("empty-search.png")))return finish("Empty search screenshot failed",14);
     if(!search(root,"Fısıltı"))return finish("Search input failed",15);
     if(!until([&]{return repository.items().size()==1&&repository.items().first().toMap()["title"].toString().contains("Fısıltı");}))return finish("Turkish search did not match",15);
     if(!capture(root,QDir(output).filePath("search.png")))return finish("Search screenshot failed",16);
+    if(!click(root,"nav-movies")||!until([&]{return !repository.busy()&&repository.route()=="movies"&&!repository.items().isEmpty()&&repository.items().first().toMap()["kind"]=="movie";}))return finish("Movie navigation failed on "+repository.route()+" count "+QString::number(repository.rowCount())+": "+repository.error(),85);
+    if(!capture(root,QDir(output).filePath("movies.png")))return finish("Movie archive screenshot failed",85);
     if(!click(root,"nav-series"))return finish("Series navigation failed",17);
     if(!until([&]{return repository.items().size()==3&&repository.items().first().toMap()["kind"]=="series";}))return finish("Series catalog failed",17);
     QTest::qWait(250);

@@ -3,7 +3,7 @@ name: Windows native EXE packages
 on:
   workflow_dispatch:
   push:
-    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-direct-exe-20261208, codex/windows-email-login-20261208]
+    branches: [codex/windows-native-20261101, codex/qr-device-login-20261103, codex/windows-direct-exe-20261208, codex/windows-email-login-20261208, codex/windows-macos-parity-20261213]
     paths:
       - 'apps/windows-native/**'
       - '.github/workflows/build-windows-native.yml'
@@ -84,7 +84,7 @@ jobs:
           source = Path("C:/flixify/src")
           sys.path.insert(0, str(source / "scripts"))
           from package_policy import privacy_diagnostics
-          assets = {p.name: p.read_bytes() for p in (source / "resources").iterdir() if p.suffix.lower() in {".png", ".wav", ".ico"}}
+          assets = {p.name: p.read_bytes() for p in (source / "resources").iterdir() if p.suffix.lower() in {".png", ".jpg", ".wav", ".ico"}}
           qt = Path("C:/flixify/Qt/6.11.3/msvc2022_64")
           upstream = {p.name: p.read_bytes() for p in (qt / "lib").glob("Qt6EntryPoint*.lib")}
           proof = Path("C:/flixify/build/diagnostics")

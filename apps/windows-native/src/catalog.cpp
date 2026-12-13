@@ -9,7 +9,7 @@
 #include <tuple>
 #include <cmath>
 #include <array>
-#include <functional>
+#include <utility>
 namespace {
 using namespace Catalog;
 // Station metadata mirrors FlixifyCore/LiveLineupData.swift.
@@ -348,8 +348,8 @@ static const QStringList countryOrder = {QStringLiteral("tr"),QStringLiteral("de
 static const QStringList isoCountries = {QStringLiteral("AD"),QStringLiteral("AE"),QStringLiteral("AF"),QStringLiteral("AG"),QStringLiteral("AI"),QStringLiteral("AL"),QStringLiteral("AM"),QStringLiteral("AO"),QStringLiteral("AQ"),QStringLiteral("AR"),QStringLiteral("AS"),QStringLiteral("AT"),QStringLiteral("AU"),QStringLiteral("AW"),QStringLiteral("AX"),QStringLiteral("AZ"),QStringLiteral("BA"),QStringLiteral("BB"),QStringLiteral("BD"),QStringLiteral("BE"),QStringLiteral("BF"),QStringLiteral("BG"),QStringLiteral("BH"),QStringLiteral("BI"),QStringLiteral("BJ"),QStringLiteral("BL"),QStringLiteral("BM"),QStringLiteral("BN"),QStringLiteral("BO"),QStringLiteral("BQ"),QStringLiteral("BR"),QStringLiteral("BS"),QStringLiteral("BT"),QStringLiteral("BV"),QStringLiteral("BW"),QStringLiteral("BY"),QStringLiteral("BZ"),QStringLiteral("CA"),QStringLiteral("CC"),QStringLiteral("CD"),QStringLiteral("CF"),QStringLiteral("CG"),QStringLiteral("CH"),QStringLiteral("CI"),QStringLiteral("CK"),QStringLiteral("CL"),QStringLiteral("CM"),QStringLiteral("CN"),QStringLiteral("CO"),QStringLiteral("CR"),QStringLiteral("CU"),QStringLiteral("CV"),QStringLiteral("CW"),QStringLiteral("CX"),QStringLiteral("CY"),QStringLiteral("CZ"),QStringLiteral("DE"),QStringLiteral("DJ"),QStringLiteral("DK"),QStringLiteral("DM"),QStringLiteral("DO"),QStringLiteral("DZ"),QStringLiteral("EC"),QStringLiteral("EE"),QStringLiteral("EG"),QStringLiteral("EH"),QStringLiteral("ER"),QStringLiteral("ES"),QStringLiteral("ET"),QStringLiteral("FI"),QStringLiteral("FJ"),QStringLiteral("FK"),QStringLiteral("FM"),QStringLiteral("FO"),QStringLiteral("FR"),QStringLiteral("GA"),QStringLiteral("GB"),QStringLiteral("GD"),QStringLiteral("GE"),QStringLiteral("GF"),QStringLiteral("GG"),QStringLiteral("GH"),QStringLiteral("GI"),QStringLiteral("GL"),QStringLiteral("GM"),QStringLiteral("GN"),QStringLiteral("GP"),QStringLiteral("GQ"),QStringLiteral("GR"),QStringLiteral("GS"),QStringLiteral("GT"),QStringLiteral("GU"),QStringLiteral("GW"),QStringLiteral("GY"),QStringLiteral("HK"),QStringLiteral("HM"),QStringLiteral("HN"),QStringLiteral("HR"),QStringLiteral("HT"),QStringLiteral("HU"),QStringLiteral("ID"),QStringLiteral("IE"),QStringLiteral("IL"),QStringLiteral("IM"),QStringLiteral("IN"),QStringLiteral("IO"),QStringLiteral("IQ"),QStringLiteral("IR"),QStringLiteral("IS"),QStringLiteral("IT"),QStringLiteral("JE"),QStringLiteral("JM"),QStringLiteral("JO"),QStringLiteral("JP"),QStringLiteral("KE"),QStringLiteral("KG"),QStringLiteral("KH"),QStringLiteral("KI"),QStringLiteral("KM"),QStringLiteral("KN"),QStringLiteral("KP"),QStringLiteral("KR"),QStringLiteral("KW"),QStringLiteral("KY"),QStringLiteral("KZ"),QStringLiteral("LA"),QStringLiteral("LB"),QStringLiteral("LC"),QStringLiteral("LI"),QStringLiteral("LK"),QStringLiteral("LR"),QStringLiteral("LS"),QStringLiteral("LT"),QStringLiteral("LU"),QStringLiteral("LV"),QStringLiteral("LY"),QStringLiteral("MA"),QStringLiteral("MC"),QStringLiteral("MD"),QStringLiteral("ME"),QStringLiteral("MF"),QStringLiteral("MG"),QStringLiteral("MH"),QStringLiteral("MK"),QStringLiteral("ML"),QStringLiteral("MM"),QStringLiteral("MN"),QStringLiteral("MO"),QStringLiteral("MP"),QStringLiteral("MQ"),QStringLiteral("MR"),QStringLiteral("MS"),QStringLiteral("MT"),QStringLiteral("MU"),QStringLiteral("MV"),QStringLiteral("MW"),QStringLiteral("MX"),QStringLiteral("MY"),QStringLiteral("MZ"),QStringLiteral("NA"),QStringLiteral("NC"),QStringLiteral("NE"),QStringLiteral("NF"),QStringLiteral("NG"),QStringLiteral("NI"),QStringLiteral("NL"),QStringLiteral("NO"),QStringLiteral("NP"),QStringLiteral("NR"),QStringLiteral("NU"),QStringLiteral("NZ"),QStringLiteral("OM"),QStringLiteral("PA"),QStringLiteral("PE"),QStringLiteral("PF"),QStringLiteral("PG"),QStringLiteral("PH"),QStringLiteral("PK"),QStringLiteral("PL"),QStringLiteral("PM"),QStringLiteral("PN"),QStringLiteral("PR"),QStringLiteral("PS"),QStringLiteral("PT"),QStringLiteral("PW"),QStringLiteral("PY"),QStringLiteral("QA"),QStringLiteral("RE"),QStringLiteral("RO"),QStringLiteral("RS"),QStringLiteral("RU"),QStringLiteral("RW"),QStringLiteral("SA"),QStringLiteral("SB"),QStringLiteral("SC"),QStringLiteral("SD"),QStringLiteral("SE"),QStringLiteral("SG"),QStringLiteral("SH"),QStringLiteral("SI"),QStringLiteral("SJ"),QStringLiteral("SK"),QStringLiteral("SL"),QStringLiteral("SM"),QStringLiteral("SN"),QStringLiteral("SO"),QStringLiteral("SR"),QStringLiteral("SS"),QStringLiteral("ST"),QStringLiteral("SV"),QStringLiteral("SX"),QStringLiteral("SY"),QStringLiteral("SZ"),QStringLiteral("TC"),QStringLiteral("TD"),QStringLiteral("TF"),QStringLiteral("TG"),QStringLiteral("TH"),QStringLiteral("TJ"),QStringLiteral("TK"),QStringLiteral("TL"),QStringLiteral("TM"),QStringLiteral("TN"),QStringLiteral("TO"),QStringLiteral("TR"),QStringLiteral("TT"),QStringLiteral("TV"),QStringLiteral("TW"),QStringLiteral("TZ"),QStringLiteral("UA"),QStringLiteral("UG"),QStringLiteral("UM"),QStringLiteral("US"),QStringLiteral("UY"),QStringLiteral("UZ"),QStringLiteral("VA"),QStringLiteral("VC"),QStringLiteral("VE"),QStringLiteral("VG"),QStringLiteral("VI"),QStringLiteral("VN"),QStringLiteral("VU"),QStringLiteral("WF"),QStringLiteral("WS"),QStringLiteral("YE"),QStringLiteral("YT"),QStringLiteral("ZA"),QStringLiteral("ZM"),QStringLiteral("ZW")};
 
 const QSet<QString> extensions{"mp4","mkv","avi","m3u8","ts"};
-const QStringList liveCategories{"national","news","sports","kids","documentary","music","local","themed","radio"};
-const QStringList liveTitles{QString::fromUtf8("Ulusal"),QString::fromUtf8("Haber"),QString::fromUtf8("Spor"),QString::fromUtf8("Çocuk"),QString::fromUtf8("Belgesel"),QString::fromUtf8("Müzik"),QString::fromUtf8("Yerel"),QStringLiteral("7/24"),QString::fromUtf8("Radyo")};
+const QStringList liveCategories{"national","news","sports","kids","documentary","music","local","themed","radio","adult"};
+const QStringList liveTitles{QString::fromUtf8("Ulusal"),QString::fromUtf8("Haber"),QString::fromUtf8("Spor"),QString::fromUtf8("Çocuk"),QString::fromUtf8("Belgesel"),QString::fromUtf8("Müzik"),QString::fromUtf8("Yerel"),QStringLiteral("7/24"),QString::fromUtf8("Radyo"),QStringLiteral("+18")};
 const QRegularExpression &rx(const QString &pattern) {thread_local QHash<QString,QRegularExpression> cache;if(cache.size()>256)cache.clear();auto it=cache.find(pattern);if(it==cache.end())it=cache.insert(pattern,QRegularExpression(pattern,QRegularExpression::UseUnicodePropertiesOption));return it.value();}
 QString replace(QString text, const QString &pattern, const QString &replacement={}) {return text.replace(rx(pattern),replacement);}
 bool matches(const QString &text,const QString &pattern) {return rx(pattern).match(text).hasMatch();}
@@ -376,10 +376,13 @@ const QString technical=QStringLiteral("(?i)\\b(?:full[\\s_-]*hd|fhd|1080[pi]|72
 const QString event=QString::fromUtf8("(?i)\\b(?:ma[çc]ta(?:\\s+akt[iıİ]f)?|sadece\\s+(?:[iıİ]st(?:anbul)?[.\\s]*)?ma[çc](?:lar[ıi])?|ma[çc](?:lar)?\\s*(?:zaman[ıi]|saat[iıİ]nde|g[üu]n[üu]|akt[iıİ]f)|yay[ıi]n\\s*(?:zaman[ıi]|s[ıi]ras[ıi]nda)\\s*(?:akt[iıİ]f|a[çc][ıi]k)?|event[\\s_-]*only|live[\\s_-]*events?[\\s_-]*only|only\\s+(?:during\\s+)?events?|only\\s+matches|matches\\s+only)\\b");
 const QString low=QString::fromUtf8("(?i)\\b(?:kota\\s*dostu|low(?:\\s+(?:bitrate|bandwidth))?|d[üu][şs][üu]k(?:\\s+(?:bitrate|bant))?)\\b");
 QString smallcaps(QString s){static const QString caps=QString::fromUtf8("ꜰʜᴅᴇᴠᴄʀᴀᴡꜱᴘᴛɪɴᴏᴜʟᴋᴍʙɢᴊ"),plain="FHDEVCRAWSPTINOULKMBGJ";s=s.normalized(QString::NormalizationForm_KC);for(qsizetype i=0;i<caps.size();++i)s.replace(caps[i],plain[i]);return s;}
+bool isAdultGroup(const QString &group) { return matches(group, R"((?:^|[^\p{L}\p{N}])(?:xxx|adults?|yetiskin(?:ler)?|erotik|\+18|18\+)(?=$|[^\p{L}\p{N}]))"); }
 struct LiveAnalysis {QString name,group,country,category;double position=1000;std::array<int,5> score;};
 LiveAnalysis describe(const QVariantMap &item) {
     auto original=replace(smallcaps(item.value("sourceTitle",item.value("title")).toString()),"(?i)<br\\s*/?\\s*>|[\\x00-\\x1f\\x7f-\\x9f]"," ").trimmed();
     original=replace(original,"(?i)^\\s*\\[\\s*fubotv\\s*\\]\\s*","");
+    original=replace(original,R"((?i)\b(fhd|uhd|hevc|hd|sd)(?=7\s*/\s*24))","\\1 ");
+    original=replace(original,R"((?i)(7\s*/\s*24)(?=canl[ıi]))","\\1 ");
     auto p=prefix(original);auto group=fold(smallcaps(item.value("categoryName").toString()));auto fromGroup=groupCountry(group);auto country=p.country.isEmpty()?fromGroup:p.country;auto text=fold(p.quality+' '+p.rest);
     bool hevc=matches(text,"\\b(?:hevc|h[.\\s_-]?265|x265)\\b"),raw=matches(text,"\\braw\\b");
     int quality=matches(text,"\\b(?:4k|uhd|2160[pi]?)\\b")?5:matches(text,"\\b(?:sd|480[pi]?|576[pi]?)\\b")?4:matches(text,"\\b720[pi]?\\b")?1:matches(text,"\\b(?:fhd|full[\\s_-]*hd|1080[pi])\\b")?0:matches(text,"\\bhd\\b")?1:raw?2:3;
@@ -396,40 +399,501 @@ LiveAnalysis describe(const QVariantMap &item) {
     QStringList languages;static const QMap<QString,QString> languageWords{{"ar","arabic|arapca"},{"de","german|deutsch|almanca"},{"en","english|ingilizce|eng"},{"es","spanish|espanol|ispanyolca"},{"fr","french|francais|fransizca"},{"it","italian|italiano|italyanca"},{"ku","kurdish|kurtce"},{"pt","portuguese|portugues|portekizce"},{"ru","russian|rusca"},{"tr","turkish|turkce"}};
     for(auto i=languageWords.begin();i!=languageWords.end();++i)if(matches(fold(name)+' '+group,"\\b(?:"+i.value()+")\\b"))languages.append(i.key());
     auto conflict=!p.country.isEmpty()&&!fromGroup.isEmpty()&&p.country!=fromGroup?"!"+fromGroup:QString();
-    LiveAnalysis out;out.name=name;out.group=(country.isEmpty()?"unknown:"+group:country)+conflict+'|'+languages.join(',')+'|'+normalized;out.score={hevc?1:0,quality,matches(text,event)?1:0,matches(text,low)?1:0,raw?1:0};
+    const bool adult = isAdultGroup(group);
+    LiveAnalysis out;out.name=name;out.group=(adult ? QStringLiteral("adult|") : QString())+(country.isEmpty()?"unknown:"+group:country)+conflict+'|'+languages.join(',')+'|'+normalized;out.score={hevc?1:0,quality,matches(text,event)?1:0,matches(text,low)?1:0,raw?1:0};
     out.country=country=="CO"?"latam":country.toLower();if(!countryOrder.contains(out.country))out.country="other";
-    if(country.isEmpty()){if(matches(group,"^(?:arabic|arabia|middle east)(?:\\W|$)"))out.country="arabic";else if(matches(group,"^(?:kurdish|ku)(?:\\W|$)"))out.country="kurdish";else if(matches(group,"^(?:latin america|latam)(?:\\W|$)"))out.country="latam";else if(matches(group,"^(?:turkish|turkce|turkiye|turkey)(?:\\W|$)"))out.country="tr";}
+    if (out.country == "other") {
+        if (matches(group, R"(^(?:arabic|arabia|middle east)(?:\W|$))")) out.country = "arabic";
+        else if (matches(group, R"(^(?:kurdish|ku)(?:\W|$))")) out.country = "kurdish";
+        else if (matches(group, R"(^(?:latin america|latam)(?:\W|$))")) out.country = "latam";
+        else if (country.isEmpty()) {
+            if (matches(group, R"(^(?:turkish|turkce|turkiye|turkey)(?:\W|$))")) out.country = "tr";
+            else {
+                const auto match = rx(R"(^(tr|de|fr|uk|gb|us|usa|it|es|pt|bg|gr|se|dk|ru|br|col|ku)(?=[\s•·|:\-]))")
+                    .match(original.toLower());
+                const auto code = match.captured(1);
+                static const QHash<QString,QString> fallback{
+                    {"uk","gb"},{"usa","us"},{"col","latam"},{"ku","kurdish"}
+                };
+                if (match.hasMatch()) out.country = fallback.value(code,code);
+            }
+        }
+    }
     auto s=station(name);static const QSet<QString> national{"trt1","kanald","atv","showtv","now","startv","kanal7","tv8","beyaztv","cnbce","diyanettv","a2","teve2","tv85","trt2","360","tlc","dmax","trt4k"};static const QSet<QString> news{"trthaber","cnnturk","ntv","ahaber","haberturk","sozcutv","halktv","tele1","tv100","24","tgrthaber","apara","ekoturk","bloomberght","ulusal1","ulusalkanal"};
     auto all=group+' '+fold(name);out.category="national";
-    if(national.contains(s)){}else if(matches(group,"radyo|radio"))out.category="radio";else if(matches(group,"muzik|music"))out.category="music";else if(matches(group,"yoresel|yerel|local|regional"))out.category="local";else if(matches(group,"7\\s*[/x]\\s*24|sinema|cinema|yerli dizi|yabanci dizi|ambiyans"))out.category="themed";else if(matches(all,"belgesel|documenta(?:ry|ire)|nature|discovery|nat geo"))out.category="documentary";else if(matches(all,"cocuk|kids?|child|cartoon|nick(?:elodeon)?|minika|baby"))out.category="kids";else if(news.contains(s)||matches(all,"haber|news|cnn|bbc world|bulten"))out.category="news";else if(matches(all,"spor|sport|futbol|football|bein|dazn|nfl|nba|laliga|liga de campeones|eurosport"))out.category="sports";
+    if(adult)out.category="adult";else if(national.contains(s)){}else if(matches(group,"radyo|radio"))out.category="radio";else if(matches(group,"muzik|music"))out.category="music";else if(matches(group,"yoresel|yerel|local|regional"))out.category="local";else if(matches(group,"7\\s*[/x]\\s*24|sinema|cinema|yerli dizi|yabanci dizi|ambiyans"))out.category="themed";else if(matches(all,"belgesel|documenta(?:ry|ire)|nature|discovery|nat geo"))out.category="documentary";else if(matches(all,"cocuk|kids?|child|cartoon|nick(?:elodeon)?|minika|baby"))out.category="kids";else if(news.contains(s)||matches(all,"haber|news|cnn|bbc world|bulten"))out.category="news";else if(matches(all,"spor|sport|futbol|football|bein|dazn|nfl|nba|laliga|liga de campeones|eurosport"))out.category="sports";
     static const QHash<QString,double> positions=[] {QHash<QString,double> p;for(auto i=referencePositions.begin();i!=referencePositions.end();++i)p[station(i.key())]=i.value();return p;}();
     static const QHash<QString,QString> aliasKeys=[] {QHash<QString,QString> a;for(auto i=aliases.begin();i!=aliases.end();++i)a[station(i.key())]=station(i.value());return a;}();
     const auto alias=aliasKeys.value(s,s);if(positions.contains(alias))out.position=positions.value(alias);else {static const QHash<QString,double> fallback{{"national",48.9},{"news",69.9},{"sports",94.9},{"documentary",117.9},{"kids",136.9},{"music",199.9},{"local",299.9}};out.position=fallback.value(out.category,1000);if(out.category=="sports"){QStringList bein{"beinsport1","beinsport2","beinsport3","beinsport4","beinsport5","beinsportmax1","beinsportmax2","beinsport4k"};if(bein.contains(s))out.position=76+(bein.indexOf(s)+1)/100.0;else if(matches(s,"^beinsport(?:max|plus)?[0-9]+$"))out.position=76.9;else if(matches(s,"^tivibusport?([0-9]+|4k)?$"))out.position=84+(s.endsWith("4k")?.9:QRegularExpression("([0-9]+)$").match(s).captured(1).toInt()/100.0);else if(matches(s,"^ssportplus[0-9]+$"))out.position=88.5;else if(matches(s,"^exxen(?:sports?)?[0-9]+$"))out.position=89.5;else if(matches(s,"^beinconne?ct|^beinconnet"))out.position=91.5;}if(matches(group,"dini|religio|diyanet"))out.position=247.5;}
     return out;
 }
 quint32 rank(QString s){quint32 v=0x811c9dc5;for(auto c:s)v=(v^c.unicode())*16777619;v^=v>>16;v*=0x85ebca6b;v^=v>>13;return v;}
-QVariantList ranked(QVariantList rows,qint64 now) {auto day=QDateTime::fromMSecsSinceEpoch(now,QTimeZone("Europe/Istanbul")).date().toString(Qt::ISODate);std::stable_sort(rows.begin(),rows.end(),[&](const QVariant&a,const QVariant&b){auto ka=key(a.toMap()),kb=key(b.toMap());auto ra=rank(day+QChar(0)+ka),rb=rank(day+QChar(0)+kb);return ra==rb?ka<kb:ra<rb;});return rows;}
-QVariantList covered(QVariantList rows,int limit=18){std::stable_partition(rows.begin(),rows.end(),[](const QVariant &v){return !v.toMap().value("artworkURL").toString().isEmpty();});return rows.mid(0,limit);}
+QString groupName(const QVariantMap &item) {
+    const auto group = item.value("categoryName").toString();
+    return group.isEmpty() ? QStringLiteral("Diğer") : group;
+}
+
+// Same UTF-16 hash and identity as Discovery.swift. Do not reuse Catalog::key,
+// whose additional seriesID field is only part of a saved playback reference.
+QVariantList ranked(const QVariantList &items, const QString &day) {
+    struct Entry { quint32 order; QString id; QVariant row; };
+    QList<Entry> entries;
+    entries.reserve(items.size());
+    for (const auto &v : items) {
+        const auto item = v.toMap();
+        const auto id = item.value("kind").toString() + ':' + item.value("id").toString();
+        entries.append(Entry{rank(day + QChar(0) + id), id, v});
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+        return std::tie(a.order, a.id) < std::tie(b.order, b.id);
+    });
+    QVariantList sorted;
+    sorted.reserve(entries.size());
+    for (const auto &entry : entries) sorted.append(entry.row);
+    return sorted;
+}
+
+QVariantList ordered(const QVariantList &items, const QString &day) {
+    const auto sorted = ranked(items,day);
+    QHash<QString,QList<qsizetype>> groups;
+    for (qsizetype i=0; i<sorted.size(); ++i) groups[groupName(sorted.at(i).toMap())].append(i);
+    auto names = groups.keys();
+    QHash<QString,quint32> ranks;
+    for (const auto &name : names) ranks[name] = rank(day + QChar(0) + "group" + QChar(0) + name);
+    std::sort(names.begin(),names.end(),[&](const auto &a, const auto &b) {
+        return ranks.value(a) == ranks.value(b) ? a < b : ranks.value(a) < ranks.value(b);
+    });
+    // Rotate across all groups for the first rail, then reserve four genre rails.
+    QList<qsizetype> order;
+    QSet<qsizetype> taken;
+    QHash<QString,qsizetype> offsets;
+    auto take = [&](const QString &name) {
+        auto &offset = offsets[name];
+        const auto &bucket = groups.constFind(name).value();
+        if (offset >= bucket.size()) return false;
+        const auto index = bucket.at(offset++);
+        order.append(index);
+        taken.insert(index);
+        return true;
+    };
+    const auto count = std::min<qsizetype>(12,sorted.size());
+    while (order.size() < count) {
+        for (const auto &name : names) {
+            take(name);
+            if (order.size() == count) break;
+        }
+    }
+    for (const auto &name : names.mid(0,4))
+        for (int i=0; i<12 && take(name); ++i) {}
+    for (qsizetype i=0; i<sorted.size(); ++i) if (!taken.contains(i)) order.append(i);
+    QSet<QString> ids;
+    QHash<QString,qsizetype> titles;
+    QVariantList result;
+    for (const auto i : order) {
+        const auto item = sorted.at(i).toMap();
+        const auto id = item.value("id").toString();
+        if (ids.contains(id)) continue;
+        ids.insert(id);
+        const auto title = item.value("title").toString().normalized(QString::NormalizationForm_KC).simplified().toLower();
+        const auto existing = titles.constFind(title);
+        if (existing == titles.cend()) {
+            titles.insert(title,result.size());
+            result.append(sorted.at(i));
+        } else if (!item.value("artworkURL").toString().isEmpty() &&
+                   result.at(existing.value()).toMap().value("artworkURL").toString().isEmpty()) {
+            result[existing.value()] = sorted.at(i);
+        }
+    }
+    return result;
+}
+
+QVariantList covered(QVariantList rows,int limit=18) {
+    std::stable_partition(rows.begin(),rows.end(),[](const QVariant &v) {
+        return !v.toMap().value("artworkURL").toString().isEmpty();
+    });
+    return rows.mid(0,limit);
+}
+
+QVariantList heroSelection(const QVariantList &rows) {
+    const auto limit = std::clamp<qsizetype>(rows.size()/3,1,5);
+    QVariantList result;
+    for (const auto &v : rows) {
+        if (!v.toMap().value("artworkURL").toString().isEmpty()) result.append(v);
+        if (result.size() == limit) break;
+    }
+    return result;
+}
 }
 namespace Catalog {
 QString clean(const QJsonValue &v,int maximum){if(!v.isString()||v.toString().size()>maximum)return {};return replace(v.toString(),"[\\x00-\\x1f\\x7f-\\x9f]"," ").simplified();}
 QString fold(QString s) {s=s.normalized(QString::NormalizationForm_KD).toLower().replace(QChar(0x131),'i');return replace(s,"\\p{M}","");}
-QString search(QString s) {static const QString caps=QString::fromUtf8("ꜰʜᴅᴇᴠᴄʀᴀᴡꜱᴘᴛɪɴᴏᴜʟᴋᴍʙɢᴊ"),plain="FHDEVCRAWSPTINOULKMBGJ";for(qsizetype i=0;i<caps.size();++i)s.replace(caps[i],plain[i]);return replace(fold(s),"[^\\p{L}\\p{N}]","");}
+QString search(QString s) { return replace(fold(smallcaps(s)), R"([^\p{L}\p{N}])", ""); }
+
+void indexSearch(QVariantMap &item) {
+    const auto title = item.value("title").toString();
+    const auto source = item.value("sourceTitle").toString();
+    auto index = search(title);
+    // A search must never match across the boundary between display and provider names.
+    if (!source.isEmpty() && source != title) index += ' ' + search(source);
+    item["_search"] = index;
+}
+
 QString id(const QJsonValue &v){QString s;if(v.isString())s=v.toString();else if(v.isDouble()){double d=v.toDouble();if(d>=1&&d<=999999999999999.0&&std::floor(d)==d)s=QString::number(qint64(d));}return matches(s,"^[1-9][0-9]{0,14}$")?s:QString();}
 QString artwork(const QJsonValue &v){if(!v.isString())return {};auto s=v.toString();QUrl u(s,QUrl::StrictMode);return s.size()<=2048&&u.isValid()&&u.scheme()=="https"&&!u.host().isEmpty()&&u.userInfo().isEmpty()&&!u.hasQuery()&&!u.hasFragment()&&!s.contains('\\')?u.toString(QUrl::FullyEncoded):QString();}
 QString key(const QVariantMap &v){return v.value("kind").toString()+':'+v.value("seriesID").toString()+':'+v.value("id").toString();}
 int releaseYear(const QJsonObject &r,const QString &title) {QSet<int> years;for(const auto &field:QStringList{"year","release_year","releaseYear","releaseDate","release_date"}){auto v=r.value(field);if(v.isNull()||v.isUndefined()||(v.isString()&&v.toString().trimmed().isEmpty()))continue;int y=0;auto s=v.toString().trimmed();if(field=="releaseDate"||field=="release_date"){if(matches(s,"^(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}(?:T.*)?$")&&QDate::fromString(s.left(10),Qt::ISODate).isValid()&&(s.size()==10||QDateTime::fromString(s,Qt::ISODateWithMs).isValid()))y=s.left(4).toInt();}else if(v.isDouble()&&std::floor(v.toDouble())==v.toDouble())y=v.toInt();else if(matches(s,"^(?:19|20)[0-9]{2}$"))y=s.toInt();if(y<1900||y>2099)return 0;years.insert(y);}if(!years.isEmpty())return years.size()==1?*years.begin():0;auto matches=QRegularExpression("\\(((?:19|20)[0-9]{2})\\)|\\[((?:19|20)[0-9]{2})\\]").globalMatch(title.trimmed());int end=0;while(matches.hasNext()){auto m=matches.next();years.insert((m.captured(1).isEmpty()?m.captured(2):m.captured(1)).toInt());end=m.capturedEnd();}return years.size()==1&&end==title.trimmed().size()?*years.begin():0;}
-QVariantList parse(const QString &kind,const QJsonArray &rows,const QJsonArray &groups,const QString &scope){if(!QStringList{"live","movie","series"}.contains(kind)||rows.size()>50000||groups.size()>50000)throw std::runtime_error("catalog limit");QHash<QString,QString> categories;for(const auto &v:groups){auto r=v.toObject();auto i=id(r["category_id"]),name=clean(r["category_name"],256);if(i.isEmpty()||name.isEmpty())continue;if(categories.contains(i)&&categories[i]!=name)throw std::runtime_error("conflicting category");categories[i]=name;}QSet<QString> seen;QVariantList output;
-for(const auto &v:rows){auto r=v.toObject();auto i=id(r[kind=="series"?"series_id":"stream_id"]),title=clean(r["name"]),c=id(r["category_id"]),category=categories.value(c);if(i.isEmpty()||title.isEmpty()||seen.contains(i)||matches(title.toLower(),"^(?:data:image/|/9j/|ivborw0kggo|r0lgod)")||(title.size()>=160&&matches(title,"^[A-Za-z0-9+/=\\s]+$")))continue;auto ext=r["container_extension"].toString().toLower();if(!extensions.contains(ext))ext=kind=="live"?(r["container_extension"].isUndefined()||r["container_extension"].isNull()||r["container_extension"].toString().isEmpty()?"ts":"m3u8"):QString();if(kind=="movie"&&(category.isEmpty()||!movieCategories().contains(label(category))||ext.isEmpty()))continue;output.append(QVariantMap{{"id",i},{"kind",kind},{"title",title},{"sourceTitle",title},{"categoryID",c},{"categoryName",category},{"artworkURL",artwork(r["stream_icon"].isNull()||r["stream_icon"].isUndefined()?r["cover"]:r["stream_icon"])},{"extension",ext},{"scope",scope},{"seriesID",QString()},{"season",0},{"episode",0},{"description",clean(r["plot"],8192)},{"releaseYear",kind=="live"?0:releaseYear(r,title)}});seen.insert(i);}for(auto &v:output){auto i=v.toMap();i["_search"]=search(i["title"].toString()+' '+i["sourceTitle"].toString()+' '+i["categoryName"].toString());v=i;}return output;}
-QVariantList curateLive(const QVariantList &items,const QSet<QString> &excluded,QHash<QString,QString> *mapping){QMap<QString,QList<QPair<QVariantMap,LiveAnalysis>>> groups;for(const auto &v:items){auto item=v.toMap();if(excluded.contains(item["id"].toString()))continue;auto a=describe(item);if(a.name.isEmpty()||search(a.name)=="trt4k"||search(a.name).contains("sifirpanelbilgilendirme"))continue;groups[a.group].append({item,a});}QVariantList chosen;if(mapping)mapping->clear();for(auto entries:groups){std::sort(entries.begin(),entries.end(),[](const auto&a,const auto&b){return a.second.score==b.second.score?a.first["id"].toString().toLongLong()<b.first["id"].toString().toLongLong():a.second.score<b.second.score;});auto selected=entries.first().first;auto a=entries.first().second;selected["title"]=a.name;selected["countryID"]=a.country;selected["liveCategoryID"]=a.category;selected["lineupPosition"]=a.position;selected["_search"]=search(a.name+' '+selected["sourceTitle"].toString()+' '+selected["categoryName"].toString());chosen.append(selected);if(mapping)for(const auto &entry:entries)(*mapping)[entry.first["id"].toString()]=selected["id"].toString();}QCollator collator(QLocale("tr_TR"));collator.setNumericMode(true);collator.setCaseSensitivity(Qt::CaseInsensitive);std::stable_sort(chosen.begin(),chosen.end(),[&](const QVariant&a,const QVariant&b){auto x=a.toMap(),y=b.toMap();bool tr=x["countryID"]=="tr",other=y["countryID"]=="tr";if(tr!=other)return tr;if(!tr)return false;if(x["lineupPosition"]!=y["lineupPosition"])return x["lineupPosition"].toDouble()<y["lineupPosition"].toDouble();int c=collator.compare(x["title"].toString(),y["title"].toString());return c==0?x["id"].toString().toLongLong()<y["id"].toString().toLongLong():c<0;});return chosen;}
-QVariantList filter(const QVariantList &items,const QString &q,const QString &category,const QString &country){auto needle=search(q);QVariantList result;for(const auto &v:items){auto i=v.toMap();if(!category.isEmpty()&&category!="all"&&i.value(i.value("kind")=="live"?"liveCategoryID":"categoryID").toString()!=category)continue;if(!country.isEmpty()&&country!="all"&&i.value("countryID").toString()!=country)continue;if(!needle.isEmpty()){auto haystack=i.value("_search").toString();if(haystack.isEmpty())haystack=search(i.value("title").toString()+' '+i.value("sourceTitle").toString()+' '+i.value("categoryName").toString());if(!haystack.contains(needle))continue;}result.append(i);}return result;}
+static void applyRating(QVariantMap &item, const QJsonObject &row) {
+    static const QStringList sources{"imdb_rating","rating_imdb","rating","vote_average","rating_5based"};
+    for (const auto &field : sources) {
+        const auto raw = row.value(field);
+        if (!raw.isDouble() && !raw.isString()) continue;
+        const double value = raw.isDouble() ? raw.toDouble() : raw.toString().trimmed().replace(',','.').toDouble();
+        const int maxValue = field == "rating_5based" ? 5 : 10;
+        if (!std::isfinite(value) || value <= 0 || value > maxValue) continue;
+        item["rating"] = value * (10 / maxValue);
+        item["ratingIsIMDb"] = field.contains("imdb");
+        return;
+    }
+}
+
+QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray &groups, const QString &scope) {
+    if (!QStringList{"live","movie","series"}.contains(kind) || rows.size()>50000 || groups.size()>50000)
+        throw std::runtime_error("catalog limit");
+    QHash<QString,QString> categories;
+    QSet<QString> blocked, movies;
+    for (const auto &v : groups) {
+        const auto r = v.toObject();
+        const auto key = id(r["category_id"]), name = clean(r["category_name"],256);
+        if (key.isEmpty() || name.isEmpty()) continue;
+        if (categories.contains(key) && categories.value(key) != name)
+            throw std::runtime_error("conflicting category");
+        categories[key] = name;
+        if (isAdultGroup(fold(name))) blocked.insert(key);
+        if (kind == "movie" && movieCategories().contains(label(name))) movies.insert(key);
+    }
+    QSet<QString> seen;
+    QVariantList output;
+    output.reserve(rows.size());
+    for (const auto &v : rows) {
+        const auto row = v.toObject();
+        const auto key = id(row[kind=="series" ? "series_id" : "stream_id"]);
+        const auto title = clean(row["name"]), category = id(row["category_id"]);
+        if (key.isEmpty() || title.isEmpty() || seen.contains(key) ||
+            matches(title.toLower(),"^(?:data:image/|/9j/|ivborw0kggo|r0lgod)") ||
+            (title.size()>=160 && matches(title,R"(^[A-Za-z0-9+/=\s]+$)"))) continue;
+        // Windows currently accepts only general-audience provider sessions.
+        if (blocked.contains(category) || row["is_adult"].toBool() || id(row["is_adult"])=="1") continue;
+        const auto declaration = row["container_extension"];
+        auto ext = declaration.toString().toLower();
+        if (!extensions.contains(ext)) {
+            const bool missing = declaration.isUndefined() || declaration.isNull() ||
+                                 (declaration.isString() && declaration.toString().isEmpty());
+            ext = kind != "live" ? QString() : missing ? "ts" : "m3u8";
+        }
+        if (kind=="movie" && (!movies.contains(category) || ext.isEmpty())) continue;
+        const auto picture = row["stream_icon"];
+        QVariantMap item{{"id",key},{"kind",kind},{"title",title},{"sourceTitle",title},
+            {"categoryID",category},{"categoryName",categories.value(category)},
+            {"artworkURL",artwork(picture.isNull() || picture.isUndefined() ? row["cover"] : picture)},
+            {"extension",ext},{"scope",scope},{"seriesID",QString()},{"season",0},{"episode",0},
+            {"description",clean(row["plot"],8192)},{"releaseYear",kind=="live" ? 0 : releaseYear(row,title)}};
+        if (kind != "live") applyRating(item,row);
+        indexSearch(item);
+        output.append(item);
+        seen.insert(key);
+    }
+    return output;
+}
+
+QVariantList curateLive(const QVariantList &items, const QSet<QString> &excluded, QHash<QString,QString> *mapping) {
+    using Candidate = QPair<QVariantMap,LiveAnalysis>;
+    QMap<QString,QList<Candidate>> groups;
+    for (const auto &v : items) {
+        const auto item = v.toMap();
+        if (excluded.contains(item.value("id").toString())) continue;
+        const auto analysis = describe(item);
+        const auto normalized = search(analysis.name);
+        if (analysis.name.isEmpty() || analysis.group.endsWith('|') ||
+            normalized=="trt4k" || normalized.contains("sifirpanelbilgilendirme")) continue;
+        groups[analysis.group].append(Candidate{item,analysis});
+    }
+    QVariantList chosen;
+    chosen.reserve(groups.size());
+    if (mapping) mapping->clear();
+    for (const auto &entries : std::as_const(groups)) {
+        const auto best = std::min_element(entries.cbegin(),entries.cend(),[](const auto &a,const auto &b) {
+            if (a.second.score != b.second.score) return a.second.score < b.second.score;
+            return a.first.value("id").toString().toLongLong() < b.first.value("id").toString().toLongLong();
+        });
+        auto selected = best->first;
+        const auto &info = best->second;
+        selected["title"] = info.name;
+        selected["countryID"] = info.country;
+        selected["liveCategoryID"] = info.category;
+        selected["lineupPosition"] = info.position;
+        selected["countryTitle"] = countryTitles.value(info.country);
+        selected["liveCategoryTitle"] = liveTitles.value(liveCategories.indexOf(info.category));
+        indexSearch(selected);
+        chosen.append(selected);
+        if (mapping) {
+            const auto selectedId = selected.value("id").toString();
+            for (const auto &entry : entries) (*mapping)[entry.first.value("id").toString()] = selectedId;
+        }
+    }
+    QCollator collator(QLocale("tr_TR"));
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(chosen.begin(),chosen.end(),[&](const QVariant &a,const QVariant &b) {
+        const auto x = a.toMap(), y = b.toMap();
+        const bool left = x.value("countryID")=="tr", right = y.value("countryID")=="tr";
+        if (left != right) return left;
+        if (!left) return false;
+        const auto xRank = x.value("lineupPosition").toDouble(), yRank = y.value("lineupPosition").toDouble();
+        if (xRank != yRank) return xRank < yRank;
+        const int order = collator.compare(x.value("title").toString(),y.value("title").toString());
+        if (order != 0) return order < 0;
+        return x.value("id").toString().toLongLong() < y.value("id").toString().toLongLong();
+    });
+    return chosen;
+}
+
+QVariantList filter(const QVariantList &items, const QString &query, const QString &category, const QString &country) {
+    const auto needle = search(query);
+    const bool useCountry = !country.isEmpty() && country != "all";
+    const bool useCategory = !category.isEmpty() && category != "all";
+    if (!useCountry && !useCategory && query.trimmed().isEmpty()) return items;
+    if (needle.isEmpty() && !query.trimmed().isEmpty()) return {};
+    const bool kindFilter = category.startsWith("@kind/");
+    const bool liveFilter = category.startsWith("@live/category/") || liveCategories.contains(category);
+    const auto selected = kindFilter ? category.mid(6) : category.startsWith("@live/category/") ? category.mid(15) : category;
+    QVariantList result;
+    for (const auto &row : items) {
+        auto item = row.toMap();
+        if (useCountry && item.value("countryID") != country) continue;
+        if (useCategory) {
+            if (kindFilter) {
+                if (item.value("kind") != selected) continue;
+            } else if (liveFilter) {
+                if (item.value("kind") != "live" || item.value("liveCategoryID") != selected) continue;
+            } else if (item.value("categoryID") != selected) continue;
+        }
+        if (!needle.isEmpty()) {
+            if (!item.contains("_search")) indexSearch(item);
+            if (!item.value("_search").toString().contains(needle)) continue;
+        }
+        result.append(row);
+    }
+    return result;
+}
+
 QVariantMap series(const QJsonObject &raw,const QVariantMap &parent){if(parent.value("kind")!="series"||!raw["episodes"].isObject())throw std::runtime_error("invalid series");QVariantList rows;QSet<QString> seen;int count=0;for(const auto &bucket:raw["episodes"].toObject()){if(!bucket.isArray()||bucket.toArray().size()>5000||(count+=bucket.toArray().size())>5000)throw std::runtime_error("series limit");for(const auto &v:bucket.toArray()){auto r=v.toObject();auto i=id(r["id"]),ext=r["container_extension"].toString().toLower();auto positive=[](const QJsonValue &v){return v.isDouble()?v.toInt():v.toString().toInt();};int season=positive(r["season"]),episode=positive(r["episode_num"]);if(i.isEmpty()||seen.contains(i)||!extensions.contains(ext)||season<1||season>999||episode<1||episode>9999)continue;auto info=r["info"].toObject();auto row=parent;auto title=clean(r["title"]);row["id"]=i;row["kind"]="episode";row["seriesID"]=parent.value("id");row["season"]=season;row["episode"]=episode;row["title"]=title.isEmpty()?QString::fromUtf8("%1. Bölüm").arg(episode):title;row["sourceTitle"]=row["title"];row["extension"]=ext;row["description"]=clean(info["plot"],8192);auto art=artwork(info["movie_image"]);if(!art.isEmpty())row["artworkURL"]=art;rows.append(row);seen.insert(i);}}
 std::sort(rows.begin(),rows.end(),[](const QVariant&a,const QVariant&b){auto x=a.toMap(),y=b.toMap();return std::make_tuple(x["season"].toInt(),x["episode"].toInt(),x["id"].toString().toLongLong())<std::make_tuple(y["season"].toInt(),y["episode"].toInt(),y["id"].toString().toLongLong());});QVariantList seasons;int previous=-1;for(const auto &v:rows){auto row=v.toMap();int number=row["season"].toInt();if(number!=previous){seasons.append(QVariantMap{{"number",number},{"episodes",QVariantList{}}});previous=number;}auto s=seasons.last().toMap();auto episodes=s["episodes"].toList();episodes.append(row);s["episodes"]=episodes;seasons.last()=s;}return {{"series",parent},{"seasons",seasons}};}
 QVariantList episodes(const QVariantMap &d){QVariantList result;for(const auto&s:d.value("seasons").toList())result+=s.toMap().value("episodes").toList();return result;}
-QVariantList epg(const QJsonObject &raw){auto rows=raw["epg_listings"].toArray();if(rows.size()>24)throw std::runtime_error("epg limit");QVariantList result;for(const auto&v:rows){auto r=v.toObject();auto encoded=r["title"].toString();if(encoded.size()>1024)continue;auto bytes=QByteArray::fromBase64Encoding(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);if(!bytes)continue;auto title=clean(QString::fromUtf8(bytes.decoded));auto start=r["start_timestamp"].toVariant().toLongLong(),end=(r.contains("stop_timestamp")?r["stop_timestamp"]:r["end_timestamp"]).toVariant().toLongLong();if(title.isEmpty()||start<946684800||end>4102444800LL||end<=start||end-start>86400)continue;result.append(QVariantMap{{"title",title},{"startsAt",start*1000},{"endsAt",end*1000}});}std::sort(result.begin(),result.end(),[](const QVariant&a,const QVariant&b){return a.toMap()["startsAt"].toLongLong()<b.toMap()["startsAt"].toLongLong();});return result;}
-QVariantList categories(const QVariantList &rows,bool live){QMap<QString,QString> names;for(const auto&v:rows){auto i=v.toMap();auto id=i.value(live?"liveCategoryID":"categoryID").toString();if(!id.isEmpty())names[id]=live?liveTitles.value(liveCategories.indexOf(id)):i["categoryName"].toString();}QVariantList result;if(live){for(const auto&id:liveCategories)if(names.contains(id))result.append(QVariantMap{{"id",id},{"title",names[id]}});}else for(auto i=names.begin();i!=names.end();++i)result.append(QVariantMap{{"id",i.key()},{"title",i.value()}});return result;}
-QVariantList countries(const QVariantList &rows){QSet<QString> used;for(const auto&v:rows)used.insert(v.toMap()["countryID"].toString());QVariantList result;for(const auto&id:countryOrder)if(used.contains(id))result.append(QVariantMap{{"id",id},{"title",countryTitles.value(id)}});return result;}
+static qint64 programmeTime(const QJsonValue &value) {
+    if (!value.isDouble() && !value.isString()) return 0;
+    bool numeric = false;
+    const auto number = value.toVariant().toLongLong(&numeric);
+    if (numeric) {
+        if (number >= 946684800 && number <= 4102444800LL) return number * 1000;
+        if (number >= 946684800000LL && number <= 4102444800000LL) return number;
+        return 0;
+    }
+    const auto text = value.toString();
+    if (text.size() > 64) return 0;
+    const auto date = QDateTime::fromString(text,Qt::ISODateWithMs);
+    return date.isValid() ? date.toMSecsSinceEpoch() : 0;
+}
+
+QVariantList epg(const QJsonObject &raw) {
+    const auto rows = raw["epg_listings"].toArray();
+    if (rows.size() > 24) throw std::runtime_error("epg limit");
+    QVariantList result;
+    QSet<QString> seen;
+    for (const auto &v : rows) {
+        const auto row = v.toObject();
+        const auto encoded = row["title"].toString();
+        if (encoded.isEmpty() || encoded.size() > 1024) continue;
+        // The provider sends both plain and Base64 programme names.
+        const auto bytes = QByteArray::fromBase64Encoding(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+        auto title = clean(encoded);
+        if (bytes && bytes.decoded.isValidUtf8()) {
+            const auto decoded = QString::fromUtf8(bytes.decoded);
+            if (!matches(decoded, R"([\x00-\x1f\x7f-\x9f])")) title = clean(decoded);
+        }
+        auto start = programmeTime(row["start_timestamp"]);
+        if (!start) start = programmeTime(row["start"]);
+        auto end = programmeTime(row["stop_timestamp"]);
+        if (!end) end = programmeTime(row["end_timestamp"]);
+        if (!end) end = programmeTime(row["end"]);
+        if (title.isEmpty() || start < 946684800000LL || end > 4102444800000LL ||
+            end <= start || end - start > 86400000) continue;
+        const auto id = QString::number(start) + '|' + title;
+        if (seen.contains(id)) continue;
+        seen.insert(id);
+        result.append(QVariantMap{{"title",title},{"startsAt",start},{"endsAt",end}});
+    }
+    std::stable_sort(result.begin(),result.end(),[](const QVariant &a,const QVariant &b) {
+        return a.toMap().value("startsAt").toLongLong() < b.toMap().value("startsAt").toLongLong();
+    });
+    return result;
+}
+
+static QString categoryLabel(const QString &raw) {
+    auto value = replace(raw, R"(^[A-ZÇĞİÖŞÜ]{2,3}\s*[:|•-]\s*)", "").replace('_',' ').simplified();
+    if (value.isEmpty()) return QStringLiteral("Diğer");
+    if (fold(value).contains("ulusal")) return QStringLiteral("Ulusal kanallar");
+    if (fold(value).contains("beinsport")) return "beIN Sports";
+    const QLocale tr("tr_TR");
+    auto words = value.split(' ');
+    for (auto &word : words) {
+        if (word == "TV" || word == "HBO" || word == "IMDb" || word == "4K" || word == "HD") continue;
+        const auto offset = word.startsWith('(') ? 1 : 0;
+        if (word.size() > offset)
+            word = word.left(offset) + tr.toUpper(word.mid(offset,1)) + tr.toLower(word.mid(offset+1));
+    }
+    return words.join(' ');
+}
+
+static const QHash<QString,QString> kindLabels{
+    {"live","Canlı TV"}, {"movie","Filmler"}, {"series","Diziler"}, {"episode","Bölümler"}
+};
+
+QVariantList categories(const QVariantList &rows, bool live, const QString &country) {
+    QHash<QString,QString> labels;
+    QHash<QString,int> counts, kinds;
+    for (const auto &v : rows) {
+        const auto item = v.toMap();
+        if (live && !country.isEmpty() && country != "all" && item.value("countryID") != country) continue;
+        if (!live) ++kinds[item.value("kind").toString()];
+        const auto id = item.value(live ? "liveCategoryID" : "categoryID").toString();
+        if (id.isEmpty()) continue;
+        if (++counts[id] == 1 && !live) labels[id] = categoryLabel(item.value("categoryName").toString());
+    }
+    QVariantList result;
+    const auto add = [&](const QString &id, const QString &title, int count) {
+        if (count > 0) result.append(QVariantMap{{"id",id},{"title",title},{"count",count}});
+    };
+    if (live) {
+        for (const auto &id : liveCategories) add(id, liveTitles.value(liveCategories.indexOf(id)), counts.value(id));
+        return result;
+    }
+    if (kinds.size() > 1) {
+        for (const auto &kind : QStringList{"live","movie","series"})
+            add("@kind/" + kind, kindLabels.value(kind), kinds.value(kind));
+    }
+    QCollator collator(QLocale("tr_TR"));
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    auto ids = labels.keys();
+    std::sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) {
+        const int c = collator.compare(labels.value(a), labels.value(b));
+        return c == 0 ? a < b : c < 0;
+    });
+    for (const auto &id : ids) add(id, labels.value(id), counts.value(id));
+    return result;
+}
+
+QVariantList countries(const QVariantList &rows) {
+    QHash<QString,int> counts;
+    for (const auto &v : rows) ++counts[v.toMap().value("countryID").toString()];
+    QVariantList result;
+    for (const auto &id : countryOrder) {
+        if (counts.contains(id))
+            result.append(QVariantMap{{"id",id},{"title",countryTitles.value(id)},{"count",counts.value(id)}});
+    }
+    return result;
+}
+
 bool validItem(const QVariantMap &i,const QString &scope){auto kind=i.value("kind").toString();auto ext=i.value("extension").toString();return i.value("scope")==scope&&QStringList{"live","movie","series","episode"}.contains(kind)&&!id(QJsonValue::fromVariant(i.value("id"))).isEmpty()&&(kind=="episode"?!id(QJsonValue::fromVariant(i.value("seriesID"))).isEmpty():i.value("seriesID").toString().isEmpty())&&(ext.isEmpty()||extensions.contains(ext))&&(i.value("artworkURL").toString().isEmpty()||artwork(QJsonValue::fromVariant(i.value("artworkURL")))==i.value("artworkURL").toString())&&!i.contains("url")&&!i.contains("password");}
-QVariantMap hero(const QString &route,const QVariantList &items,qint64 now){auto rows=ranked(items,now);for(const auto&v:rows){auto i=v.toMap();if(i["releaseYear"].toInt()==2026&&!i["artworkURL"].toString().isEmpty()&&(route!="movies"||i["kind"]=="movie")&&(i["kind"]=="movie"||i["kind"]=="series"))return i;}return {};}
-QVariantList shelves(const QString &route,const QVariantList &items,qint64 now){auto pool=ranked(items,now);QVariantList result;auto add=[&](QString id,QString title,const std::function<bool(const QVariantMap&)> &predicate){QVariantList list;QSet<QString> titles;for(const auto&v:pool){auto i=v.toMap();auto identity=fold(i["title"].toString());if(predicate(i)&&!titles.contains(identity)){list.append(i);titles.insert(identity);}}list=covered(list);if(!list.isEmpty())result.append(QVariantMap{{"id",id},{"title",title},{"items",list}});};if(route=="home"){add("home-movies",QString::fromUtf8("2026 Filmleri"),[](auto&i){return i["kind"]=="movie"&&i["releaseYear"].toInt()==2026;});add("home-series",QString::fromUtf8("2026 Dizileri"),[](auto&i){return i["kind"]=="series"&&i["releaseYear"].toInt()==2026;});add("home-live",QString::fromUtf8("Canlı TV"),[](auto&i){return i["kind"]=="live";});}else if(route=="movies"){add("movies-2026",QString::fromUtf8("2026 Filmleri"),[](auto&i){return i["releaseYear"].toInt()==2026;});add("movies-marvel",QString::fromUtf8("Çok İzlenenler · Marvel"),[](auto&i){return matches(fold(i["title"].toString()),"\\b(?:marvel|avengers|yenilmezler|iron ?man|thor|captain america|kaptan amerika|spider.?man|orumcek adam|hulk|doctor strange|doktor strange|black panther|kara panter|ant.?man|karinca adam|guardians of the galaxy|galaksinin koruyuculari|black widow|kara dul|shang chi|eternals|deadpool|wolverine|x.?men|venom)\\b");});add("movies-action",QString::fromUtf8("Aksiyon Filmleri"),[](auto&i){return !i["artworkURL"].toString().isEmpty()&&matches(fold(i["categoryName"].toString()),"\\b(?:aksiyon|action)\\b");});add("movies-fantasy",QString::fromUtf8("Fantastik Filmler"),[](auto&i){auto c=fold(i["categoryName"].toString());return matches(fold(i["title"].toString()),"harry potter|fantastic beasts|fantastik canavarlar|lord of the rings|yuzuklerin efendisi|hobbit|narnia")||(matches(c,"fantastik|fantasy")&&!matches(c,"bilim kurgu|science fiction|sci fi|scifi"));});}else if(route=="series"){add("series-primary",QString::fromUtf8("Günün Seçkisi"),[](auto&i){return i["kind"]=="series";});auto groups=categories(pool,false);for(const auto&v:groups.mid(0,4)){auto c=v.toMap();add("series-"+c["id"].toString(),c["title"].toString(),[&](auto&i){return i["categoryID"]==c["id"];});}}return result;}
+QVariantMap presentation(const QString &route, const QVariantList &items, qint64 now) {
+    const auto day = QDateTime::fromMSecsSinceEpoch(now,QTimeZone("Europe/Istanbul")).date().toString(Qt::ISODate);
+    QVariantList heroes, shelves;
+    auto add = [&](const QString &id, const QString &title, const QVariantList &entries) {
+        if (!entries.isEmpty()) shelves.append(QVariantMap{{"id",id},{"title",title},{"items",entries}});
+    };
+    QHash<QString,QVariantList> groups;
+    for (const auto &v : items) {
+        const auto item = v.toMap();
+        const auto kind = item.value("kind").toString();
+        if (route == "home" && kind != "live" && item.value("releaseYear").toInt() != 2026) continue;
+        groups[kind].append(v);
+    }
+    if (route == "home") {
+        auto movies = ordered(groups.value("movie"),day);
+        auto series = ordered(groups.value("series"),day);
+        heroes = heroSelection(ranked(movies + series, day));
+        QSet<QString> featured;
+        for (const auto &v : heroes) featured.insert(key(v.toMap()));
+        for (auto *list : {&movies,&series}) {
+            list->removeIf([&](const QVariant &v) { return featured.contains(key(v.toMap())); });
+        }
+        add("home-movies","2026 Filmleri",covered(movies));
+        add("home-series","2026 Dizileri",covered(series));
+        // Live rows already carry the curated lineup order. Never randomize them.
+        add("home-live","Canlı TV",groups.value("live").mid(0,12));
+    } else if (route == "favorites") {
+        for (const auto &kind : QStringList{"movie","series","live","episode"})
+            add(kind,kindLabels.value(kind),groups.value(kind));
+    } else if (route == "movies") {
+        const auto pool = ordered(groups.value("movie"),day);
+        QVariantList current, marvel, action, fantasy;
+        for (const auto &v : pool) {
+            const auto item = v.toMap();
+            const auto title = replace(fold(item.value("title").toString()),"[^a-z0-9]+"," ");
+            const auto category = replace(fold(item.value("categoryName").toString()),"[^a-z0-9]+"," ");
+            if (item.value("releaseYear").toInt()==2026) current.append(v);
+            if (matches(title,R"(\b(?:marvel|avengers|yenilmezler|iron ?man|thor|captain america|kaptan amerika|spider ?man|orumcek adam|hulk|doctor strange|doktor strange|black panther|kara panter|ant man|karinca adam|guardians of the galaxy|galaksinin koruyuculari|black widow|kara dul|shang chi|eternals|deadpool|wolverine|x men|venom)\b)"))
+                marvel.append(v);
+            if (!item.value("artworkURL").toString().isEmpty() && matches(category,R"(\b(?:aksiyon|action)\b)"))
+                action.append(v);
+            if (matches(title,R"(\b(?:harry potter|fantastic beasts|fantastik canavarlar|lord of the rings|yuzuklerin efendisi|hobbit|narnia)\b)") ||
+                (matches(category,R"(\b(?:fantastik|fantasy)\b)") && !matches(category,R"(\b(?:bilim kurgu|science fiction|sci fi|scifi)\b)")))
+                fantasy.append(v);
+        }
+        heroes = heroSelection(current);
+        QSet<QString> used;
+        for (const auto &v : heroes) used.insert(key(v.toMap()));
+        auto rail = [&](const QString &id, const QString &title, const QVariantList &rows) {
+            QVariantList unique;
+            for (const auto &v : rows) if (!used.contains(key(v.toMap()))) unique.append(v);
+            const auto selected = covered(unique.isEmpty() ? rows : unique);
+            for (const auto &v : selected) used.insert(key(v.toMap()));
+            add(id,title,selected);
+        };
+        rail("movies-2026","2026 Filmleri",current);
+        rail("movies-marvel","Çok İzlenenler · Marvel",marvel);
+        rail("movies-action","Aksiyon Filmleri",action);
+        rail("movies-fantasy","Fantastik Filmler",fantasy);
+    } else if (route == "series") {
+        const auto pool = ordered(groups.value("series"),day);
+        add("series-primary","Günün Seçkisi",pool.mid(0,12));
+        QStringList names;
+        QHash<QString,QVariantList> buckets;
+        QVariantList other;
+        for (qsizetype i=12; i<pool.size(); ++i) {
+            const auto &row = pool.at(i);
+            const auto name = groupName(row.toMap());
+            if (!buckets.contains(name) && names.size() < 4) names.append(name);
+            if (names.contains(name) && buckets[name].size()<12) buckets[name].append(row);
+            else other.append(row);
+        }
+        for (qsizetype i=0; i<names.size(); ++i)
+            add("series-category-"+QString::number(i),names.at(i),buckets.value(names.at(i)));
+        add("series-other","Diğer Diziler",other);
+    } else if (route == "live") {
+        QHash<QString,QVariantList> channels;
+        for (const auto &v : groups.value("live")) channels[v.toMap().value("liveCategoryID").toString()].append(v);
+        for (const auto &id : liveCategories)
+            add("live-"+id,liveTitles.value(liveCategories.indexOf(id)),channels.value(id));
+    }
+    return {{"hero",heroes.value(0).toMap()},{"heroes",heroes},{"shelves",shelves}};
+}
+
+QVariantMap hero(const QString &route,const QVariantList &items,qint64 now) {
+    return presentation(route,items,now).value("hero").toMap();
+}
+
+QVariantList shelves(const QString &route,const QVariantList &items,qint64 now) {
+    return presentation(route,items,now).value("shelves").toList();
+}
 }

@@ -272,7 +272,24 @@ private slots:
     }
     void allCatalogSearchIsIndependentOfVisibleSlice() {
         FixtureServer server;server.movieCount=220;QTemporaryDir dir;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=dir.path();options.allowLoopbackForTests=true;options.now=[] {return 1900000000000LL;};
-        DesktopRepository repo(options);repo.startDeviceLogin();QTRY_VERIFY(repo.account().value("canPlay").toBool());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),96);QVERIFY(repo.hasMore());repo.setQuery("isik 220 ozel");QTRY_COMPARE(repo.items().size(),1);QCOMPARE(repo.items().first().toMap()["id"].toString(),QString("220"));QVERIFY(!repo.hasMore());repo.setQuery("");QTRY_COMPARE(repo.items().size(),96);repo.loadMore();QTRY_COMPARE(repo.items().size(),192);
+        DesktopRepository repo(options);repo.startDeviceLogin();QTRY_VERIFY(repo.account().value("canPlay").toBool());repo.navigate("movies");QTRY_COMPARE(repo.items().size(),96);QVERIFY(repo.hasMore());
+        QCOMPARE(repo.rowCount(),220);
+        QVERIFY(repo.pageItems(0).isEmpty());
+        QCOMPARE(repo.pageItems(1).size(),36);
+        QCOMPARE(repo.pageItems(7).size(),4);
+        QVERIFY(repo.pageItems(8).isEmpty());
+        QSignalSpy matched(&repo,&DesktopRepository::searchResolved);
+        repo.quickSearch("isik 220 ozel");
+        QTRY_COMPARE(matched.size(),1);
+        QCOMPARE(repo.searchItems(0).size(),1);
+        QCOMPARE(repo.searchItems(0).first().toMap()["id"].toString(),QString("220"));
+        QVERIFY(repo.query().isEmpty());
+        repo.quickSearch("isik");
+        repo.cancelQuickSearch();
+        QTest::qWait(120);
+        QCOMPARE(matched.size(),1);
+        QVERIFY(repo.searchItems(0).isEmpty());
+        repo.setQuery("isik 220 ozel");QTRY_COMPARE(repo.items().size(),1);QCOMPARE(repo.items().first().toMap()["id"].toString(),QString("220"));QVERIFY(!repo.hasMore());repo.setQuery("");QTRY_COMPARE(repo.items().size(),96);repo.loadMore();QTRY_COMPARE(repo.items().size(),192);
     }
     void posterSoundPreferenceSurvivesRepositoryLifetime() {
         QTemporaryDir dir;RepositoryOptions options;options.storageDirectory=dir.path();options.allowLoopbackForTests=true;

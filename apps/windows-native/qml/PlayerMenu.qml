@@ -5,8 +5,8 @@ Menu {
     id: menu
     popupType: Popup.Item
     width: 300
-    padding: 20
-    topPadding: 58
+    padding: 18
+    topPadding: 52
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     contentItem: ListView {
@@ -21,16 +21,16 @@ Menu {
     }
     background: Rectangle {
         radius: 12
-        color: "#F2222224"
-        border.color: "#29FFFFFF"
+        color: "#1C1A1D"
+        border.color: "#1FFFFFFF"
         Text {
-            x: 20
-            y: 20
-            width: parent.width - 40
+            x: 18
+            y: 16
+            width: parent.width - 36
             text: menu.title
-            color: "white"
+            color: "#F9F6F3"
             font.family: "Segoe UI"
-            font.pixelSize: 18
+            font.pixelSize: 16
             font.weight: Font.Bold
             elide: Text.ElideRight
         }

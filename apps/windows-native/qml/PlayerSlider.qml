@@ -4,6 +4,7 @@ import QtQuick.Controls
 Slider {
     id: control
     readonly property bool handlesPlaybackKeys: true
+    property color tint: "white"
     implicitWidth: 200
     implicitHeight: 22
     padding: 0
@@ -20,7 +21,7 @@ Slider {
             width: control.visualPosition * parent.width
             height: parent.height
             radius: parent.radius
-            color: "white"
+            color: control.tint
         }
     }
     handle: Rectangle {
@@ -35,7 +36,7 @@ Slider {
             anchors.margins: -4
             radius: width / 2
             color: "transparent"
-            border.width: control.activeFocus ? 2 : 0
+            border.width: control.visualFocus ? 2 : 0
             border.color: "white"
         }
     }

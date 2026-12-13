@@ -8,6 +8,7 @@
 namespace Catalog {
 QString clean(const QJsonValue &, int maximum = 512);
 QString search(QString);
+void indexSearch(QVariantMap &item);
 QString fold(QString);
 QString id(const QJsonValue &);
 QString artwork(const QJsonValue &);
@@ -18,9 +19,10 @@ QVariantList filter(const QVariantList &, const QString &query, const QString &c
 QVariantMap series(const QJsonObject &, const QVariantMap &parent);
 QVariantList episodes(const QVariantMap &detail);
 QVariantList epg(const QJsonObject &);
+QVariantMap presentation(const QString &route, const QVariantList &, qint64 now);
 QVariantList shelves(const QString &route, const QVariantList &, qint64 now);
 QVariantMap hero(const QString &route, const QVariantList &, qint64 now);
-QVariantList categories(const QVariantList &, bool live);
+QVariantList categories(const QVariantList &, bool live, const QString &country = {});
 QVariantList countries(const QVariantList &);
 bool validItem(const QVariantMap &, const QString &scope);
 int releaseYear(const QJsonObject &, const QString &title);

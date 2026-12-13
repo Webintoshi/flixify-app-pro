@@ -54,6 +54,11 @@ class DesktopRepository final : public QObject {
     REPO_PROPERTY(QVariantList, programmes)
     REPO_PROPERTY(int, libraryRevision)
     REPO_PROPERTY(qint64, expiresAt)
+    REPO_PROPERTY(int, rowCount)
+    REPO_PROPERTY(int, matchCount)
+    REPO_PROPERTY(int, browseRevision)
+    REPO_PROPERTY(QVariantList, heroes)
+    REPO_PROPERTY(QString, programmeStatus)
 #undef REPO_PROPERTY
     Q_PROPERTY(QString trialCountdownStatus READ trialCountdownStatus NOTIFY trialCountdownChanged)
     Q_PROPERTY(QString trialCountdownText READ trialCountdownText NOTIFY trialCountdownChanged)
@@ -73,6 +78,11 @@ public:
     REPO_GET(QVariantMap, account) REPO_GET(QVariantMap, hero) REPO_GET(QVariantMap, seriesDetail) REPO_GET(QVariantMap, welcome)
     REPO_GET(QVariantList, shelves) REPO_GET(QVariantList, items) REPO_GET(QVariantList, categories) REPO_GET(QVariantList, countries)
     REPO_GET(QVariantList, favorites) REPO_GET(QVariantList, programmes) REPO_GET(int, libraryRevision) REPO_GET(qint64, expiresAt)
+    REPO_GET(int, rowCount)
+    REPO_GET(int, matchCount)
+    REPO_GET(int, browseRevision)
+    REPO_GET(QVariantList, heroes)
+    REPO_GET(QString, programmeStatus)
 #undef REPO_GET
     QString trialCountdownStatus() const;
     QString trialCountdownText() const;
@@ -88,6 +98,11 @@ public:
     Q_INVOKABLE void setCategory(QString);
     Q_INVOKABLE void setCountry(QString);
     Q_INVOKABLE void loadMore();
+    Q_INVOKABLE QVariantList pageItems(int page) const;
+    Q_INVOKABLE void quickSearch(QString query);
+    Q_INVOKABLE void cancelQuickSearch();
+    Q_INVOKABLE QVariantList searchItems(int offset) const;
+    Q_INVOKABLE bool isWatched(QVariantMap item) const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void playItem(QVariantMap);
     Q_INVOKABLE void showSeries(QVariantMap);
@@ -109,6 +124,7 @@ public:
 signals:
     void stateChanged();
     void trialCountdownChanged();
+    void searchResolved(QString query, int total);
     void playbackReady(QVariantMap media);
     void analyticsPlaybackRequested(QVariantMap item, quint64 attempt, quint64 epoch, qint64 startedAt);
     void analyticsPlaybackFailed(quint64 attempt, quint64 epoch, QString reason);

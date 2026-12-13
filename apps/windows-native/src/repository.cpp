@@ -79,6 +79,11 @@ public:
     QPointer<QNetworkReply> pairReply;
     StoredSession session;QString providerOrigin,username,password,version,policyRevision;QSet<QString> excluded;QString currentScope;quint64 authGeneration=0,sourceGeneration=0;QSet<QNetworkReply*> replies;QHash<QNetworkReply*,QString> replyScopes;
     bool boot=true,working=false,detailLoading=false,moreLoading=false,sound=true,rotating=false,refreshing=false;int visible=96,revision=0;QString failure,currentRoute="home",searchQuery,selectedCategory,selectedCountry;QVariantMap currentAccount,currentHero,detail,offer;QVariantList visibleItems,currentShelves,currentCategories,currentCountries,favoriteItems,epgRows,filtered;QHash<QString,QVariantList> catalogs;QHash<QString,QHash<QString,int>> catalogIndices;QHash<QString,qint64> catalogSaved;QHash<QString,QVariantMap> details;QHash<QString,qint64> detailSaved;QSet<QString> detailRefreshing;bool bypassDetailDisk=false;QHash<QString,QString> liveAliases;QHash<QString,QList<Done>> catalogFlights;QSet<QString> diskChecked;QHash<QString,QVariantMap> references;QSet<QString> watched,watchedWrites;QList<Done> rotationWaiters;QString libraryScope;qint64 deadline=0;int playbackSerial=0;quint64 viewGeneration=0,accountFlight=0,rotationTicket=0,detailSelection=0,epgSelection=0,detailEpoch=0;QTimer queryTimer;
+    int rowCount=0,browseRevision=0;
+    quint64 quickTicket=0;
+    QVariantList quickResults,currentHeroes;
+    QString programmeStatus="idle";
+    bool progressChanged=false;
     Private(DesktopRepository *owner,RepositoryOptions o):q(owner),options(std::move(o)),network(owner),vault(options.storageDirectory.isEmpty()?defaultStorage():options.storageDirectory,options.allowLoopbackForTests),cache(options.storageDirectory.isEmpty()?defaultStorage():options.storageDirectory){
         QSettings preferences((options.storageDirectory.isEmpty()?defaultStorage():options.storageDirectory)+"/preferences.ini",QSettings::IniFormat);sound=preferences.value("posterSoundEnabled",true).toBool();
         if(!options.now)options.now=[] {return QDateTime::currentMSecsSinceEpoch();};
@@ -254,7 +259,7 @@ public:
     void changed(){emit q->stateChanged();}
     void fail(QString text=QString::fromUtf8("Bağlantı tamamlanamadı. Lütfen yeniden dene.")){failure=std::move(text);changed();}
     void abort(){auto old=replies;replies.clear();for(auto *reply:old)reply->abort();}
-    void clearSource(){failPlaybackMeasurement(analyticsPendingAttempt,analyticsPendingEpoch,"source_unavailable");auto staleScope=currentScope;sourceGeneration++;viewGeneration++;detailSelection++;epgSelection++;detailLoading=false;currentScope.clear();working=false;auto scoped=replyScopes;for(auto it=scoped.begin();it!=scoped.end();++it)if(it.value()==staleScope)it.key()->abort();providerOrigin.clear();username.clear();password.clear();version.clear();excluded.clear();policyRevision.clear();deadline=0;catalogs.clear();catalogIndices.clear();catalogSaved.clear();catalogFlights.clear();diskChecked.clear();details.clear();detailSaved.clear();detailRefreshing.clear();bypassDetailDisk=false;detailEpoch++;liveAliases.clear();references.clear();watched.clear();watchedWrites.clear();favoriteItems.clear();libraryScope.clear();detail.clear();epgRows.clear();currentHero.clear();currentShelves.clear();visibleItems.clear();filtered.clear();currentCategories.clear();currentCountries.clear();revision++;playbackSerial++;emit q->sourceChanged();}
+    void clearSource(){failPlaybackMeasurement(analyticsPendingAttempt,analyticsPendingEpoch,"source_unavailable");auto staleScope=currentScope;sourceGeneration++;viewGeneration++;detailSelection++;epgSelection++;detailLoading=false;currentScope.clear();working=false;auto scoped=replyScopes;for(auto it=scoped.begin();it!=scoped.end();++it)if(it.value()==staleScope)it.key()->abort();providerOrigin.clear();username.clear();password.clear();version.clear();excluded.clear();policyRevision.clear();deadline=0;catalogs.clear();catalogIndices.clear();catalogSaved.clear();catalogFlights.clear();diskChecked.clear();details.clear();detailSaved.clear();detailRefreshing.clear();bypassDetailDisk=false;detailEpoch++;liveAliases.clear();references.clear();watched.clear();watchedWrites.clear();favoriteItems.clear();libraryScope.clear();detail.clear();epgRows.clear();resetBrowse();progressChanged=false;revision++;playbackSerial++;emit q->sourceChanged();}
     void revoke(){if(currentScope.isEmpty()&&deadline==0)return;clearSource();currentAccount["canPlay"]=false;currentAccount["expiresAt"]=qint64(0);currentAccount["message"]=QString::fromUtf8("Aktif izleme erişimin bulunmuyor.");emit q->accessRevoked();changed();}
     bool sourceValid(const QString &scope,quint64 generation){if(deadline&&deadline<=now()){revoke();return false;}return session.valid()&&!scope.isEmpty()&&scope==currentScope&&generation==sourceGeneration&&deadline>now();}
     void request(QUrl url,QByteArray method,QJsonObject body,QString token,Reply callback,QString requestScope={}){
@@ -324,17 +329,91 @@ public:
             }
             installTrialCountdown(doc.object()["trialCountdown"]);auto package=user["activePackage"].toObject();auto title=Catalog::clean(package["title"],256);auto end=date(package["endsAt"]);bool blocked=user["status"].toString()=="blocked",eligible=!blocked&&user["hasAssignedLink"].toBool()&&user["hasActiveSubscription"].toBool()&&end>now();
             currentAccount={{"packageTitle",title},{"canPlay",false},{"trial",title==QString::fromUtf8("3 Saat Deneme")||title==QString::fromUtf8("24 Saat Test")},{"expiresAt",end},{"message",eligible?QString::fromUtf8("İzleme erişimin açık."):blocked?QString::fromUtf8("Hesabın için destek ekibimizle iletişime geç."):!user["hasAssignedLink"].toBool()?QString::fromUtf8("İçerik bağlantın henüz hazır değil."):QString::fromUtf8("Aktif izleme erişimin bulunmuyor.")}};
+            for(const auto &key:QStringList{"firstName","lastName","email","phone"}) {
+                const auto field=Catalog::clean(user.value(key),254);
+                if(!field.isEmpty())currentAccount[key]=field;
+            }
             auto finish=[this,withWelcome,complete,auth,ticket](bool access){if(auth!=authGeneration||ticket!=accountFlight)return;currentAccount["canPlay"]=access;if(access)currentAccount["expiresAt"]=deadline;auto done=[this,complete,ticket]{if(ticket!=accountFlight)return;refreshing=false;working=false;boot=false;failure.clear();changed();if(!currentScope.isEmpty()){loadLibrary(false);loadRoute(false);}if(complete)complete(true);};if(withWelcome)api("/me/welcome-offer","GET",{},[this,done,ticket,complete](int status,QJsonDocument doc){if(ticket!=accountFlight)return;if(status!=200||!installWelcome(doc.object())){if(pairAdopted){refreshing=false;working=false;boot=false;fail(QString::fromUtf8("Hesap bilgileri yüklenemedi. Yeniden dene."));if(complete)complete(false);return;}if(status==200)fail(QString::fromUtf8("Karşılama bilgileri doğrulanamadı."));}done();});else done();};
             if(!eligible){revoke();finish(false);return;}api("/me/provider-session","GET",{},[this,finish,ticket,complete](int status,QJsonDocument doc){if(ticket!=accountFlight)return;bool valid=status==200&&installProvider(doc.object());if(!valid)revoke();if(pairState=="authorized"&&!valid&&status!=403){refreshing=false;working=false;boot=false;fail(QString::fromUtf8("Hesap bilgileri yüklenemedi. Yeniden dene."));if(complete)complete(false);return;}finish(valid);});
         });
     }
     void providerRequest(QString action,QString id,Reply callback){auto scope=currentScope;auto generation=sourceGeneration;if(!sourceValid(scope,generation)){callback(403,{});return;}static const QSet<QString> actions{"get_vod_categories","get_vod_streams","get_series_categories","get_series","get_live_categories","get_live_streams","get_series_info","get_short_epg"};if(!actions.contains(action)){callback(0,{});return;}QUrl u(providerOrigin+"/player_api.php");QByteArray encodedQuery="username="+QUrl::toPercentEncoding(username)+"&password="+QUrl::toPercentEncoding(password)+"&action="+QUrl::toPercentEncoding(action);if(!id.isEmpty()){if(Catalog::id(id).isEmpty()){callback(0,{});return;}encodedQuery+="&"+QByteArray(action=="get_series_info"?"series_id":"stream_id")+"="+QUrl::toPercentEncoding(id);}if(action=="get_short_epg")encodedQuery+="&limit=24";u.setQuery(QString::fromLatin1(encodedQuery),QUrl::StrictMode);request(u,"GET",{},{},[this,scope,generation,callback](int status,QJsonDocument doc){if(!sourceValid(scope,generation))return;if(status==401||status==403){revoke();callback(403,{});return;}callback(status,doc);},scope);}
     QVariantList all()const{QVariantList rows;for(const auto&kind:QStringList{"movie","series","live"})rows+=catalogs.value(kind);return rows;}
-    void rebuild(){
-        QVariantList rows;if(currentRoute=="home"||currentRoute=="search")rows=all();else if(currentRoute=="favorites")rows=favoriteItems;else if(currentRoute=="movies")rows=catalogs.value("movie");else if(currentRoute=="series")rows=catalogs.value("series");else if(currentRoute=="live")rows=catalogs.value("live");
-        auto ticket=++viewGeneration;auto route=currentRoute,query=searchQuery,category=selectedCategory,country=selectedCountry;auto timestamp=now();
-        auto *watcher=new QFutureWatcher<QVariantMap>(q);QObject::connect(watcher,&QFutureWatcher<QVariantMap>::finished,q,[this,watcher,ticket]{auto result=watcher->result();watcher->deleteLater();if(ticket!=viewGeneration)return;filtered=result["filtered"].toList();visibleItems=filtered.mid(0,visible);currentCategories=result["categories"].toList();currentCountries=result["countries"].toList();currentShelves=result["shelves"].toList();currentHero=result["hero"].toMap();if(searchMeasurementPending&&!queryTimer.isActive()){searchMeasurementPending=false;q->recordAnalytics("search",{{"query_length",searchQuery.size()},{"result_count",filtered.size()}},searchAnalyticsEpoch);}changed();});
-        watcher->setFuture(QtConcurrent::run([rows,route,query,category,country,timestamp]{return QVariantMap{{"filtered",Catalog::filter(rows,query,category,country)},{"categories",Catalog::categories(rows,route=="live")},{"countries",route=="live"?Catalog::countries(rows):QVariantList{}},{"shelves",query.isEmpty()&&category.isEmpty()&&country.isEmpty()?Catalog::shelves(route,rows,timestamp):QVariantList{}},{"hero",query.isEmpty()?Catalog::hero(route,rows,timestamp):QVariantMap{}}};}));
+    QVariantList routeRows() const {
+        if (currentRoute=="home" || currentRoute=="search") return all();
+        if (currentRoute=="favorites") return favoriteItems;
+        if (currentRoute=="movies") return catalogs.value("movie");
+        if (currentRoute=="series") return catalogs.value("series");
+        if (currentRoute=="live") return catalogs.value("live");
+        return {};
+    }
+    void resetBrowse() {
+        ++viewGeneration;
+        ++browseRevision;
+        queryTimer.stop();
+        q->cancelQuickSearch();
+        currentHero.clear();
+        currentHeroes.clear();
+        currentShelves.clear();
+        visibleItems.clear();
+        filtered.clear();
+        currentCategories.clear();
+        currentCountries.clear();
+        rowCount=0;
+        programmeStatus="idle";
+    }
+    void rebuild() {
+        const auto rows=routeRows();
+        const auto ticket=++viewGeneration;
+        const auto route=currentRoute, query=searchQuery, category=selectedCategory, country=selectedCountry;
+        const auto timestamp=now();
+        auto *watcher=new QFutureWatcher<QVariantMap>(q);
+        QObject::connect(watcher,&QFutureWatcher<QVariantMap>::finished,q,[this,watcher,ticket,query]{
+            const auto result=watcher->result();
+            watcher->deleteLater();
+            if(ticket!=viewGeneration || query!=searchQuery) return;
+            filtered=result.value("filtered").toList();
+            visibleItems=filtered.mid(0,visible);
+            rowCount=result.value("rowCount").toInt();
+            currentCategories=result.value("categories").toList();
+            currentCountries=result.value("countries").toList();
+            currentShelves=result.value("shelves").toList();
+            currentHeroes=result.value("heroes").toList();
+            currentHero=result.value("hero").toMap();
+            selectedCategory=result.value("category").toString();
+            ++browseRevision;
+            if(searchMeasurementPending&&!queryTimer.isActive()) {
+                searchMeasurementPending=false;
+                q->recordAnalytics("search",{{"query_length",query.size()},{"result_count",filtered.size()}},searchAnalyticsEpoch);
+            }
+            changed();
+        });
+        watcher->setFuture(QtConcurrent::run([rows,route,query,category,country,timestamp,store=cache] {
+            const bool live=route=="live";
+            const auto groups=Catalog::categories(rows,live,country);
+            auto selected=category;
+            if(live && std::none_of(groups.cbegin(),groups.cend(),[&](const QVariant &v) {
+                return v.toMap().value("id")==selected;
+            })) selected=groups.value(0).toMap().value("id").toString();
+            QVariantMap result;
+            if(!live && route!="account" && query.trimmed().isEmpty() && selected.isEmpty() && !rows.isEmpty()) {
+                result=Catalog::presentation(route,rows,timestamp);
+                if(route=="home") {
+                    const auto recent=store.continueWatching(rows);
+                    if(!recent.isEmpty()) {
+                        auto list=result.value("shelves").toList();
+                        list.prepend(QVariantMap{{"id","continue-watching"},{"title",QString::fromUtf8("İzlemeye devam et")},{"items",recent}});
+                        result["shelves"]=list;
+                    }
+                }
+            }
+            result["category"]=selected;
+            result["rowCount"]=int(rows.size());
+            result["filtered"]=Catalog::filter(rows,query,selected,country);
+            result["categories"]=groups;
+            if(live) result["countries"]=Catalog::countries(rows);
+            return result;
+        }));
         changed();
     }
     QVariantList referenceValues() const {QVariantList result;for(const auto &ref:references)result.append(ref);return result;}
@@ -364,14 +443,14 @@ public:
                 diskChecked.insert(kind);catalogFlights[kind]={};if(done)catalogFlights[kind].append(done);working=true;changed();
                 auto store=cache;auto expiry=deadline;auto timestamp=now();auto exclusions=excluded;auto *watcher=new QFutureWatcher<QVariantMap>(q);
                 QObject::connect(watcher,&QFutureWatcher<QVariantMap>::finished,q,[this,watcher,scope,generation,kind]{auto result=watcher->result();watcher->deleteLater();if(!sourceValid(scope,generation))return;auto callbacks=catalogFlights.take(kind);working=!catalogFlights.isEmpty();if(result["hit"].toBool()){installCatalog(kind,result["rows"].toList());catalogSaved[kind]=result["saved"].toLongLong();if(kind=="live"){liveAliases.clear();auto map=result["aliases"].toMap();for(auto i=map.begin();i!=map.end();++i)liveAliases[i.key()]=i.value().toString();}resolveFavorites();for(const auto&cb:callbacks)cb(true);if(now()-catalogSaved.value(kind)>=6LL*3600000)ensureCatalog(kind,true);}else {if(callbacks.isEmpty())ensureCatalog(kind,true);else for(const auto&cb:callbacks)ensureCatalog(kind,true,cb);}});
-                watcher->setFuture(QtConcurrent::run([store,scope,kind,expiry,timestamp,exclusions]{qint64 saved=0;auto hit=store.read(scope,"catalog-"+kind,expiry,timestamp,&saved);if(!hit.isValid())return QVariantMap{{"hit",false}};auto raw=hit.toList();if(raw.size()>50000)return QVariantMap{{"hit",false}};for(auto &v:raw){auto item=v.toMap();if(!Catalog::validItem(item,scope)||item["kind"]!=kind)return QVariantMap{{"hit",false}};item["_search"]=Catalog::search(item["title"].toString()+' '+item["sourceTitle"].toString()+' '+item["categoryName"].toString());v=item;}QHash<QString,QString> aliases;auto rows=kind=="live"?Catalog::curateLive(raw,exclusions,&aliases):raw;QVariantMap mapping;for(auto i=aliases.begin();i!=aliases.end();++i)mapping[i.key()]=i.value();return QVariantMap{{"hit",true},{"saved",saved},{"rows",rows},{"aliases",mapping}};}));
+                watcher->setFuture(QtConcurrent::run([store,scope,kind,expiry,timestamp,exclusions]{qint64 saved=0;auto hit=store.read(scope,"catalog-v2-"+kind,expiry,timestamp,&saved);if(!hit.isValid())return QVariantMap{{"hit",false}};auto raw=hit.toList();if(raw.size()>50000)return QVariantMap{{"hit",false}};for(auto &v:raw){auto item=v.toMap();if(!Catalog::validItem(item,scope)||item["kind"]!=kind)return QVariantMap{{"hit",false}};Catalog::indexSearch(item);v=item;}QHash<QString,QString> aliases;auto rows=kind=="live"?Catalog::curateLive(raw,exclusions,&aliases):raw;QVariantMap mapping;for(auto i=aliases.begin();i!=aliases.end();++i)mapping[i.key()]=i.value();return QVariantMap{{"hit",true},{"saved",saved},{"rows",rows},{"aliases",mapping}};}));
                 return;
             }}
         if(catalogFlights.contains(kind)){if(done)catalogFlights[kind].append(done);return;}catalogFlights[kind]={};if(done)catalogFlights[kind].append(done);working=true;changed();
         struct Pair{QJsonArray rows,groups;int pending=2;bool valid=true;};auto pair=std::make_shared<Pair>();auto receive=[this,pair,scope,generation,kind](bool groups,int status,QJsonDocument doc){if(!sourceValid(scope,generation))return;if(status!=200||!doc.isArray())pair->valid=false;else if(groups)pair->groups=doc.array();else pair->rows=doc.array();if(--pair->pending)return;
             if(!pair->valid){auto callbacks=catalogFlights.take(kind);working=!catalogFlights.isEmpty();fail(QString::fromUtf8("İçerikler yüklenemedi. Yeniden dene."));for(const auto&cb:callbacks)cb(false);return;}
             auto *watcher=new QFutureWatcher<QVariantMap>(q);auto exclusions=excluded;const auto expiry=deadline,saved=now();
-            QObject::connect(watcher,&QFutureWatcher<QVariantMap>::finished,q,[this,watcher,kind,scope,generation]{auto result=watcher->result();watcher->deleteLater();if(!sourceValid(scope,generation))return;bool success=result.value("ok").toBool();if(success){cache.writeEncoded(scope,"catalog-"+kind,result["cache"].toByteArray());installCatalog(kind,result["rows"].toList());if(kind=="live"){liveAliases.clear();auto map=result["aliases"].toMap();for(auto i=map.begin();i!=map.end();++i)liveAliases[i.key()]=i.value().toString();}catalogSaved[kind]=now();resolveFavorites();}auto callbacks=catalogFlights.take(kind);working=!catalogFlights.isEmpty();if(!success)fail(QString::fromUtf8("İçerikler yüklenemedi. Yeniden dene."));else failure.clear();rebuild();for(const auto&callback:callbacks)callback(success);});
+            QObject::connect(watcher,&QFutureWatcher<QVariantMap>::finished,q,[this,watcher,kind,scope,generation]{auto result=watcher->result();watcher->deleteLater();if(!sourceValid(scope,generation))return;bool success=result.value("ok").toBool();if(success){cache.writeEncoded(scope,"catalog-v2-"+kind,result["cache"].toByteArray());installCatalog(kind,result["rows"].toList());if(kind=="live"){liveAliases.clear();auto map=result["aliases"].toMap();for(auto i=map.begin();i!=map.end();++i)liveAliases[i.key()]=i.value().toString();}catalogSaved[kind]=now();resolveFavorites();}auto callbacks=catalogFlights.take(kind);working=!catalogFlights.isEmpty();if(!success)fail(QString::fromUtf8("İçerikler yüklenemedi. Yeniden dene."));else failure.clear();rebuild();for(const auto&callback:callbacks)callback(success);});
             watcher->setFuture(QtConcurrent::run([kind,pair,scope,exclusions,expiry,saved]{try{auto raw=Catalog::parse(kind,pair->rows,pair->groups,scope);QHash<QString,QString> aliases;auto rows=kind=="live"?Catalog::curateLive(raw,exclusions,&aliases):raw;QVariantMap map;for(auto i=aliases.begin();i!=aliases.end();++i)map[i.key()]=i.value();return QVariantMap{{"ok",true},{"cache",MetadataStore::encode(scope,raw,expiry,saved)},{"rows",rows},{"aliases",map}};}catch(...){return QVariantMap{{"ok",false}};}}));
         };
         providerRequest(kind=="movie"?"get_vod_categories":kind=="series"?"get_series_categories":"get_live_categories",{},[receive](int s,QJsonDocument d){receive(true,s,d);});providerRequest(kind=="movie"?"get_vod_streams":kind=="series"?"get_series":"get_live_streams",{},[receive](int s,QJsonDocument d){receive(false,s,d);});
@@ -465,8 +544,10 @@ GET(bool,bootstrapping,d->boot) GET(bool,authenticated,d->session.valid()) GET(b
 GET(bool,analyticsAvailable,d->analytics->available()) GET(bool,analyticsPromptVisible,d->analytics->promptVisible()) GET(QString,analyticsChoice,d->analytics->choice())
 GET(QString,error,d->failure) GET(QString,route,d->currentRoute) GET(QString,query,d->searchQuery) GET(QString,category,d->selectedCategory) GET(QString,country,d->selectedCountry) GET(QString,codeSuffix,d->session.codeSuffix) GET(QString,scope,d->currentScope)
 GET(QVariantMap,account,d->currentAccount) GET(QVariantMap,hero,d->currentHero) GET(QVariantMap,seriesDetail,d->detail) GET(QVariantMap,welcome,d->offer) GET(QVariantList,shelves,d->currentShelves) GET(QVariantList,items,d->visibleItems) GET(QVariantList,categories,d->currentCategories) GET(QVariantList,countries,d->currentCountries) GET(QVariantList,favorites,d->favoriteItems) GET(QVariantList,programmes,d->epgRows) GET(int,libraryRevision,d->revision) GET(qint64,expiresAt,d->deadline)
+GET(int,rowCount,d->rowCount) GET(int,matchCount,int(d->filtered.size())) GET(int,browseRevision,d->browseRevision)
+GET(QVariantList,heroes,d->currentHeroes) GET(QString,programmeStatus,d->programmeStatus)
 #undef GET
-QString DesktopRepository::sectionTitle()const {static const QHash<QString,QString> titles{{"home",QString::fromUtf8("Ana Sayfa")},{"movies",QString::fromUtf8("Filmler")},{"series",QString::fromUtf8("Diziler")},{"live",QString::fromUtf8("Canlı TV")},{"favorites",QString::fromUtf8("Listem")},{"account",QString::fromUtf8("Hesabım")},{"search",QString::fromUtf8("Ara")}};return titles.value(d->currentRoute);}
+QString DesktopRepository::sectionTitle()const {static const QHash<QString,QString> titles{{"home",QString::fromUtf8("Ana Sayfa")},{"movies",QString::fromUtf8("Filmler")},{"series",QString::fromUtf8("Diziler")},{"live",QString::fromUtf8("Canlı TV")},{"favorites",QString::fromUtf8("Favoriler")},{"account",QString::fromUtf8("Hesabım")},{"search",QString::fromUtf8("Ara")}};return titles.value(d->currentRoute);}
 void DesktopRepository::restore(){d->session=d->vault.load();d->analyticsSession();d->boot=true;d->changed();if(!d->session.valid()){d->screen("login");d->boot=false;d->changed();return;}d->screen(d->currentRoute);d->refreshAccount(true);}
 QString DesktopRepository::pairingCode()const{return d->pairCode;}
 QString DesktopRepository::pairingQrSource()const{return d->pairQr;}
@@ -497,10 +578,10 @@ void DesktopRepository::startEmailLogin(){d->beginPairing(true);}
 void DesktopRepository::cancelDeviceLogin(){d->cancelPairing();d->changed();}
 void DesktopRepository::retryDeviceBootstrap(){if(d->session.valid()&&!d->refreshing){d->failure.clear();d->pairState="authorized";const auto epoch=d->pairEpoch;d->refreshAccount(true,[this,epoch](bool ok){if(epoch==d->pairEpoch&&d->pairAdopted){d->pairState=ok?"complete":"bootstrap_error";d->changed();}});d->changed();}}
 void DesktopRepository::logout(){d->cancelPairing(true);d->failPlaybackMeasurement(d->analyticsPendingAttempt,d->analyticsPendingEpoch,"canceled");d->analyticsPlayerVisible=false;if(d->session.valid())d->analytics->recordLogoutAndDetach();d->analyticsEpoch++;d->authGeneration++;d->accountFlight++;d->rotationTicket++;d->rotating=false;d->rotationWaiters.clear();d->abort();d->clearSource();d->vault.clear();d->session={};d->analyticsSession();d->analyticsScreen.clear();d->searchMeasurementPending=false;d->clearTrialCountdown();d->currentAccount.clear();d->offer.clear();d->working=false;d->refreshing=false;d->rotating=false;d->rotationWaiters.clear();d->boot=false;d->failure.clear();d->currentRoute="home";d->searchQuery.clear();d->selectedCategory.clear();d->selectedCountry.clear();emit accessRevoked();d->changed();}
-void DesktopRepository::navigate(QString route){if(!QStringList{"home","movies","series","live","favorites","account","search"}.contains(route))return;d->screen(route);d->searchMeasurementPending=false;d->detailSelection++;d->epgSelection++;d->detailLoading=false;d->epgRows.clear();d->currentRoute=route;d->visible=96;d->searchQuery.clear();d->selectedCategory.clear();d->selectedCountry.clear();d->detail.clear();d->failure.clear();d->loadRoute(false);}
+void DesktopRepository::navigate(QString route){if(!QStringList{"home","movies","series","live","favorites","account","search"}.contains(route))return;d->screen(route);d->searchMeasurementPending=false;d->detailSelection++;d->epgSelection++;d->detailLoading=false;d->epgRows.clear();d->resetBrowse();d->currentRoute=route;d->visible=96;d->searchQuery.clear();d->selectedCategory.clear();d->selectedCountry.clear();d->detail.clear();d->failure.clear();d->loadRoute(false);}
 void DesktopRepository::setQuery(QString query){if(query.size()>256)query=query.left(256);if(query==d->searchQuery)return;d->searchAnalyticsEpoch=d->analyticsEpoch;d->searchMeasurementPending=!query.trimmed().isEmpty();d->searchQuery=query;d->visible=96;d->queryTimer.start();d->changed();}
 void DesktopRepository::setCategory(QString c){d->selectedCategory=c=="all"?QString():c;auto ref=DesktopAnalytics::categoryReference(d->selectedCategory);if(!ref.isEmpty()){QVariantMap values{{"category_id",ref}};for(const auto &row:d->currentCategories){const auto category=row.toMap();if(category["id"].toString()==d->selectedCategory){const auto label=DesktopAnalytics::catalogLabel(category["title"].toString(),80);if(!label.isEmpty())values["category_name"]=label;break;}}d->analytics->record("category_select",values);}d->visible=96;d->rebuild();}
-void DesktopRepository::setCountry(QString c){d->selectedCountry=c=="all"?QString():c;d->visible=96;d->rebuild();}
+void DesktopRepository::setCountry(QString c){if(d->currentRoute=="live")d->selectedCategory.clear();d->selectedCountry=c=="all"?QString():c;d->visible=96;d->rebuild();}
 void DesktopRepository::loadMore(){if(!hasMore()||d->moreLoading)return;d->moreLoading=true;d->changed();QTimer::singleShot(0,this,[this]{d->visible+=96;d->moreLoading=false;d->visibleItems=d->filtered.mid(0,d->visible);d->changed();});}
 void DesktopRepository::refresh(){d->detailSelection++;d->detailLoading=false;d->detailEpoch++;d->details.clear();d->detailSaved.clear();d->detailRefreshing.clear();d->bypassDetailDisk=true;d->failure.clear();d->refreshAccount(true,[this](bool ok){if(ok){d->bypassDetailDisk=true;d->loadRoute(true);}});}
 void DesktopRepository::playItem(QVariantMap item){d->playback(std::move(item),false);}
@@ -540,23 +621,67 @@ void DesktopRepository::toggleFavorite(QVariantMap item){
     });
 }
 QVariantMap DesktopRepository::nextEpisode(QVariantMap item)const {if(item.value("scope").toString()!=d->currentScope||item.value("kind")!="episode")return {};auto rows=Catalog::episodes(d->details.value(item.value("seriesID").toString()));for(qsizetype i=0;i+1<rows.size();i++)if(Catalog::key(rows[i].toMap())==Catalog::key(item))return rows[i+1].toMap();return {};}
-void DesktopRepository::saveProgress(QVariantMap item,qint64 position,qint64 duration,bool ended){Q_UNUSED(ended);if(!d->sourceValid(item.value("scope").toString(),d->sourceGeneration)||!Catalog::validItem(item,d->currentScope)||position<0||duration<=0)return;item=d->knownItem(item);if(item.isEmpty())return;d->cache.saveProgress(item,position,duration,d->now());if(item["kind"]!="episode"||position<duration-qMin(qint64(120000),duration/20))return;auto k=Catalog::key(item);if(d->watched.contains(k)||d->watchedWrites.contains(k))return;auto scope=d->currentScope;auto gen=d->sourceGeneration;d->watchedWrites.insert(k);d->watched.insert(k);d->revision++;d->api("/me/personal-library/watched","PUT",{{"ref",QJsonObject::fromVariantMap(d->reference(item))}},[this,k,scope,gen](int status,QJsonDocument doc){if(!d->sourceValid(scope,gen))return;d->watchedWrites.remove(k);if(status<200||status>=300||!doc.object()["ok"].toBool())d->watched.remove(k);d->revision++;d->resolveFavorites();});}
+void DesktopRepository::saveProgress(QVariantMap item,qint64 position,qint64 duration,bool ended){Q_UNUSED(ended);if(!d->sourceValid(item.value("scope").toString(),d->sourceGeneration)||!Catalog::validItem(item,d->currentScope)||position<0||duration<=0)return;item=d->knownItem(item);if(item.isEmpty())return;d->cache.saveProgress(item,position,duration,d->now());d->progressChanged=true;if(item["kind"]!="episode"||position<duration-qMin(qint64(120000),duration/20))return;auto k=Catalog::key(item);if(d->watched.contains(k)||d->watchedWrites.contains(k))return;auto scope=d->currentScope;auto gen=d->sourceGeneration;d->watchedWrites.insert(k);d->watched.insert(k);d->revision++;d->api("/me/personal-library/watched","PUT",{{"ref",QJsonObject::fromVariantMap(d->reference(item))}},[this,k,scope,gen](int status,QJsonDocument doc){if(!d->sourceValid(scope,gen))return;d->watchedWrites.remove(k);if(status<200||status>=300||!doc.object()["ok"].toBool())d->watched.remove(k);d->revision++;d->resolveFavorites();});}
 void DesktopRepository::loadEpg(QVariantMap item){
     if(item.value("kind")!="live")return;
     const auto ticket=++d->epgSelection,auth=d->authGeneration,generation=d->sourceGeneration;const auto scope=d->currentScope;
     auto current=[this,ticket,auth,generation,scope]{return ticket==d->epgSelection&&d->apiContextValid(auth,generation,scope);};
-    d->epgRows.clear();d->changed();
-    d->canonical(item,[this,current](QVariantMap verified){if(!current()||verified.isEmpty())return;
+    d->epgRows.clear();d->programmeStatus="loading";d->changed();
+    d->canonical(item,[this,current](QVariantMap verified){if(!current())return;if(verified.isEmpty()){d->programmeStatus="failed";d->changed();return;}
         d->providerRequest("get_short_epg",verified.value("id").toString(),[this,current](int status,QJsonDocument doc){if(!current())return;
-            try{if(status!=200)throw std::runtime_error("epg");d->epgRows=Catalog::epg(doc.object());}catch(...){d->epgRows.clear();}d->changed();
+            try{if(status!=200)throw std::runtime_error("epg");d->epgRows=Catalog::epg(doc.object());d->programmeStatus="ready";}catch(...){d->epgRows.clear();d->programmeStatus="failed";}d->changed();
         });
     });
 }
 void DesktopRepository::chooseWelcome(bool monthly,int users){if(!welcomeVisible()||d->working||!QList<int>{1,2}.contains(users))return;d->working=true;d->changed();const auto analyticsTicket=d->analyticsEpoch;d->api("/me/welcome-offer/choice","POST",{{"choice",monthly?"monthly":"trial"}},[this,monthly,users,analyticsTicket](int status,QJsonDocument doc){d->working=false;if(status!=200||!d->installWelcome(doc.object())||welcomeVisible()){d->fail(QString::fromUtf8("Seçimin kaydedilemedi. Yeniden dene."));return;}recordAnalytics(monthly?"welcome_offer_select":"trial_select",monthly?QVariantMap{{"offer_id","welcome-monthly-50-v1"},{"package_users",users}}:QVariantMap{},analyticsTicket);d->changed();if(monthly&&QDesktopServices::openUrl(QUrl(QString("https://flixify.vip/paketler?welcome=1&users=%1&from=windows").arg(users))))recordAnalytics("package_open",{{"package_users",users}},analyticsTicket);d->refreshAccount(false);});}
-void DesktopRepository::openWebsite(QString destination){static const QHash<QString,QString> paths{{"register","/kayit-ol"},{"packages","/paketler?from=windows"},{"support","/iletisim"},{"downloads","/indir"}};if(paths.contains(destination)&&QDesktopServices::openUrl(QUrl("https://flixify.vip"+paths.value(destination)))&&destination=="packages")recordAnalytics("package_open");}
+void DesktopRepository::openWebsite(QString destination){static const QHash<QString,QString> paths{{"account","/ayarlar"},{"register","/kayit-ol"},{"packages","/paketler?from=windows"},{"support","/iletisim"},{"downloads","/indir"}};if(paths.contains(destination)&&QDesktopServices::openUrl(QUrl("https://flixify.vip"+paths.value(destination)))&&destination=="packages")recordAnalytics("package_open");}
 void DesktopRepository::setPosterSoundEnabled(bool enabled){d->sound=enabled;QSettings preferences((d->options.storageDirectory.isEmpty()?defaultStorage():d->options.storageDirectory)+"/preferences.ini",QSettings::IniFormat);preferences.setValue("posterSoundEnabled",enabled);d->changed();}
 void DesktopRepository::setAnalyticsConsent(bool accepted){if(d->analytics->choice()==(accepted?"accepted":"rejected"))return;d->analyticsEpoch++;d->searchMeasurementPending=false;d->analyticsScreen.clear();d->analytics->setConsent(accepted);if(accepted)d->screen(d->analyticsPlayerVisible?"player":authenticated()?d->currentRoute:"login");}
 quint64 DesktopRepository::analyticsGeneration()const{return d->analyticsEpoch;}
 qint64 DesktopRepository::analyticsMonotonicNow()const{return d->options.analyticsClock();}
-void DesktopRepository::setAnalyticsPlayerVisible(bool visible){if(d->analyticsPlayerVisible==visible)return;d->analyticsPlayerVisible=visible;d->screen(visible?"player":d->currentRoute);}
+void DesktopRepository::setAnalyticsPlayerVisible(bool visible){if(d->analyticsPlayerVisible==visible)return;d->analyticsPlayerVisible=visible;if(!visible&&d->progressChanged){d->progressChanged=false;if(d->currentRoute=="home")d->rebuild();}d->screen(visible?"player":d->currentRoute);}
 void DesktopRepository::recordAnalytics(QString event,QVariantMap values,quint64 expectedGeneration){if(expectedGeneration&&expectedGeneration!=d->analyticsEpoch)return;d->analytics->record(event,std::move(values));}
+
+QVariantList DesktopRepository::pageItems(int page) const {
+    constexpr int capacity=36;
+    if (page < 1 || qint64(page-1)*capacity >= d->filtered.size()) return {};
+    return d->filtered.mid((page-1)*capacity,capacity);
+}
+
+bool DesktopRepository::isWatched(QVariantMap item) const {
+    return !d->currentScope.isEmpty() && item.value("scope")==d->currentScope &&
+           d->watched.contains(Catalog::key(item));
+}
+
+void DesktopRepository::cancelQuickSearch() {
+    ++d->quickTicket;
+    d->quickResults.clear();
+}
+
+QVariantList DesktopRepository::searchItems(int offset) const {
+    if(offset < 0 || offset >= d->quickResults.size()) return {};
+    return d->quickResults.mid(offset,36);
+}
+
+void DesktopRepository::quickSearch(QString query) {
+    cancelQuickSearch();
+    if(!d->session.valid() || d->currentScope.isEmpty()) return;
+    query=query.left(256);
+    const auto ticket=d->quickTicket,epoch=d->analyticsEpoch;
+    const auto rows=d->currentRoute=="account"?d->all():d->routeRows();
+    const auto category=d->selectedCategory,country=d->selectedCountry;
+    auto *watcher=new QFutureWatcher<QVariantList>(this);
+    connect(watcher,&QFutureWatcher<QVariantList>::finished,this,[this,watcher,query,ticket,epoch]{
+        watcher->deleteLater();
+        if(ticket!=d->quickTicket) return;
+        d->quickResults=watcher->result();
+        if(!query.trimmed().isEmpty())
+            recordAnalytics("search",{{"query_length",query.size()},{"result_count",d->quickResults.size()}},epoch);
+        emit searchResolved(query,int(d->quickResults.size()));
+    });
+    watcher->setFuture(QtConcurrent::run([rows,category,country,query]{
+        if(query.trimmed().isEmpty() && category.isEmpty() && country.isEmpty()) return rows.mid(0,5);
+        const auto matches=Catalog::filter(rows,query,category,country);
+        return query.trimmed().isEmpty()?matches.mid(0,5):matches;
+    }));
+}

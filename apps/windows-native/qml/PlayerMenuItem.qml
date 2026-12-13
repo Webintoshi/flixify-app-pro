@@ -20,7 +20,7 @@ MenuItem {
         Text {
             visible: !!control.leadingText
             text: control.leadingText
-            color: "#B3FFFFFF"
+            color: "#B8B1B6"
             font.family: "Segoe UI"
             font.pixelSize: 13
             Layout.preferredWidth: 40
@@ -28,7 +28,8 @@ MenuItem {
         Text {
             id: label
             text: control.text
-            color: "white"
+            color: "#F9F6F3"
+            textFormat: Text.PlainText
             font.family: "Segoe UI"
             font.pixelSize: 13
             wrapMode: Text.WordWrap
@@ -49,7 +50,7 @@ MenuItem {
     background: Rectangle {
         radius: 6
         color: control.down ? "#38FFFFFF" : control.highlighted || control.hovered ? "#21FFFFFF" : "transparent"
-        border.width: control.activeFocus ? 1 : 0
+        border.width: control.visualFocus ? 1 : 0
         border.color: "white"
     }
     HoverHandler { cursorShape: control.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }

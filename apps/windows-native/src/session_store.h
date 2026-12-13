@@ -27,6 +27,7 @@ public:
     void writeEncoded(const QString &scope, const QString &name, const QByteArray &);
     void saveProgress(const QVariantMap &, qint64 position, qint64 duration, qint64 now);
     qint64 position(const QVariantMap &) const;
+    QVariantList continueWatching(const QVariantList &rows) const;
     QVariantMap latestEpisode(const QVariantList &) const;
     static QString hash(const QString &);
 private:

@@ -19,16 +19,17 @@ ApplicationWindow {
         Qt.quit()
     }
     title: "Flixify Pro"
-    color: "#07090C"
-    font.family: "Segoe UI"
-    palette.window: "#07090C"
-    palette.windowText: "#F5F6F8"
-    palette.text: "#F5F6F8"
-    palette.base: "#13171E"
-    palette.button: "#252C36"
-    palette.buttonText: "#F5F6F8"
-    palette.highlight: "#FF3545"
-    palette.highlightedText: "#F5F6F8"
+    color: "#100f11"
+    font.family: Qt.platform.os === "windows" ? "Segoe UI" : Qt.application.font.family
+    font.pixelSize: 14
+    palette.window: "#100f11"
+    palette.windowText: "#f9f6f3"
+    palette.text: "#f9f6f3"
+    palette.base: "#1c1a1d"
+    palette.button: "#282529"
+    palette.buttonText: "#f9f6f3"
+    palette.highlight: "#ff5261"
+    palette.highlightedText: "#f9f6f3"
     property string requestedSeries: ""
     property var seriesData: repository.seriesDetail
     property bool seriesPending: false
@@ -52,20 +53,19 @@ ApplicationWindow {
         } else
             filmDialog.show(media);
     }
-    function searchAll(value) {
-        if (value.trim() && repository.route !== "search")
-            repository.navigate("search");
-        repository.setQuery(value);
-    }
     Connections {
         target: repository
         function onSourceChanged() {
             root.seriesPending = false;
+            root.lastPosterKey=""
+            searchSheet.close();
             seriesDialog.close();
             filmDialog.close();
         }
         function onAccessRevoked() {
             root.seriesPending = false;
+            root.lastPosterKey=""
+            searchSheet.close();
             seriesDialog.close();
             filmDialog.close();
         }
@@ -73,137 +73,139 @@ ApplicationWindow {
     SoundEffect {
         id: posterSound
         source: "qrc:/brand/poster_move.wav"
-        volume: 0.22
+        volume: 0.6
     }
-    Timer {
-        id: soundThrottle
-        interval: 100
+    property string lastPosterKey: ""
+    function posterFocused(key) {
+        if (!key || root.lastPosterKey===key || !library.visible || player.active) return
+        root.lastPosterKey=key
+        if (repository.posterSoundEnabled) {
+            posterSound.stop()
+            posterSound.play()
+        }
     }
-    function posterFocused() {
-        if (repository.posterSoundEnabled && !player.active && !soundThrottle.running) {
-            posterSound.play();
-            soundThrottle.start();
+    Connections {
+        target: player
+        function onStateChanged() {
+            if (player.active && root.lastPosterKey) {
+                posterSound.stop()
+                root.lastPosterKey=""
+            }
         }
     }
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: repository.authenticated && !player.active
-        onActivated: {
-            search.forceActiveFocus();
-            search.selectAll();
-        }
+        enabled: library.visible && library.enabled && !root.seriesPending && !seriesDialog.visible && !filmDialog.visible
+        onActivated: searchSheet.open()
     }
+    SearchSheet { id: searchSheet }
     Item {
+        id: library
         anchors.fill: parent
         visible: !repository.bootstrapping && repository.authenticated && !repository.welcomeVisible && !root.accessExpired && !root.deviceLoginCompleting
-        enabled: !player.active
+        enabled: !player.active && !root.seriesPending
+        onVisibleChanged: if (!visible) searchSheet.close()
         Rectangle {
             id: sidebar
+            objectName: "navigationSidebar"
+            readonly property bool compact: root.width < 1060
+            readonly property real inset: compact ? 12 : 16
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: root.width < 1050 ? 190 : 220
-            color: "#07090C"
+            width: compact ? 162 : 196
+            color: "#151316"
             Rectangle {
                 anchors.right: parent.right
                 height: parent.height
                 width: 1
-                color: "#1C222C"
+                color: "#1fffffff"
             }
             Image {
-                x: 28
-                y: 46
-                width: sidebar.width - 56
-                height: 53
+                id: logo
+                x: sidebar.inset + 7
+                y: sidebar.compact ? 24 : 30
+                width: sidebar.compact ? 118 : 141
+                height: width * 0.27
                 source: "qrc:/brand/flixify-logo.png"
+                sourceSize.width: 330
                 fillMode: Image.PreserveAspectFit
-                sourceSize.width: 340
+                Accessible.name: "Flixify Pro"
             }
-            Column {
-                x: 17
-                y: 139
-                width: sidebar.width - 34
-                spacing: 10
-                Repeater {
-                    model: [
-                        {
-                            route: "home",
-                            title: "Ana Sayfa",
-                            icon: "⌂"
-                        },
-                        {
-                            route: "live",
-                            title: "Canlı TV",
-                            icon: "▣"
-                        },
-                        {
-                            route: "movies",
-                            title: "Filmler",
-                            icon: "▤"
-                        },
-                        {
-                            route: "series",
-                            title: "Diziler",
-                            icon: "▥"
-                        },
-                        {
-                            route: "favorites",
-                            title: "Favoriler",
-                            icon: "♡"
-                        },
-                        {
-                            route: "account",
-                            title: "Hesabım",
-                            icon: "♙"
-                        }
-                    ]
-                    delegate: Button {
-                        id: nav
-                        objectName: "nav-" + modelData.route
-                        required property var modelData
-                        property bool current: repository.route === modelData.route
-                        width: parent.width
-                        height: 50
-                        hoverEnabled: true
-                        Accessible.name: modelData.title
-                        Accessible.role: Accessible.PageTab
-                        Accessible.checkable: true
-                        Accessible.checked: current
-                        onClicked: repository.navigate(modelData.route)
-                        background: Rectangle {
-                            radius: 25
-                            color: nav.current ? "#1D222B" : nav.hovered ? "#13171E" : "transparent"
-                            border.color: nav.activeFocus ? "#F5F6F8" : nav.current ? "#6D7684" : "transparent"
-                            border.width: nav.activeFocus ? 2 : 1
-                        }
-                        contentItem: RowLayout {
-                            spacing: 13
-                            RouteIcon {
-                                route: nav.modelData.route
-                                stroke: nav.current ? "#F5F6F8" : "#A7B0BE"
-                                Layout.preferredWidth: 23
-                                Layout.preferredHeight: 23
-                            }
-                            Text {
-                                text: nav.modelData.title
-                                color: nav.current ? "#F5F6F8" : "#A7B0BE"
-                                font.pixelSize: 14
-                                font.weight: nav.current ? Font.DemiBold : Font.Normal
-                                Layout.fillWidth: true
-                            }
-                        }
-                        leftPadding: 16
-                        rightPadding: 14
-                    }
+            Button {
+                id: quickSearch
+                objectName: "sidebarSearch"
+                anchors.top: logo.bottom
+                anchors.topMargin: 26
+                x: sidebar.inset
+                width: sidebar.width - 2*x
+                height: 36
+                leftPadding: 12
+                rightPadding: 12
+                hoverEnabled: true
+                Accessible.name: "Film, dizi veya kanal ara, Ctrl F"
+                ToolTip.visible: hovered
+                ToolTip.delay: 650
+                ToolTip.text: "Film, dizi veya kanal ara (Ctrl+F)"
+                onClicked: searchSheet.open()
+                background: Rectangle {
+                    color: quickSearch.hovered ? "#282529" : "#1c1a1d"
+                    radius: 8
+                    border.color: quickSearch.visualFocus ? "#f9f6f3" : "#1fffffff"
+                }
+                contentItem: RowLayout {
+                    spacing: 9
+                    MacIcon {name: "search"; size: 17}
+                    Text {text: "Ara"; color: "#f9f6f3";font.pixelSize: 14;font.weight: Font.Medium;Layout.fillWidth: true}
+                    Text {text: "Ctrl+F"; color: "#b8b1b6";font.pixelSize: 11;font.weight: Font.DemiBold}
                 }
             }
-            Text {
-                x: 30
+            Column {
+                id: routes
+                x: sidebar.inset
+                anchors.top: quickSearch.bottom
+                anchors.topMargin: 22
+                width: quickSearch.width
+                spacing: 3
+                SidebarEntry {route: "home";text: "Ana Sayfa";width: parent.width}
+                SidebarEntry {route: "live";text: "Canlı TV";width: parent.width}
+                SidebarEntry {route: "movies";text: "Filmler";width: parent.width}
+                SidebarEntry {route: "series";text: "Diziler";width: parent.width}
+            }
+            Rectangle {
+                id: ruleTop
+                x: sidebar.inset+6
+                width: quickSearch.width-12
+                height: 1
+                color: "#1fffffff"
+                anchors.top: routes.bottom
+                anchors.topMargin: 14
+            }
+            SidebarEntry {
+                anchors.top: ruleTop.bottom
+                anchors.topMargin: 14
+                x: sidebar.inset
+                width: quickSearch.width
+                route: "favorites"
+                text: "Favoriler"
+            }
+            Rectangle {
+                x: sidebar.inset+6
+                width: quickSearch.width-12
+                height: 1
+                color: "#1fffffff"
+                anchors.bottom: accountTab.top
+                anchors.bottomMargin: 10
+            }
+            SidebarEntry {
+                id: accountTab
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 27
-                text: "Windows · " + appVersion
-                color: "#788495"
-                font.pixelSize: 11
+                anchors.bottomMargin: 16
+                x: sidebar.inset
+                width: quickSearch.width
+                route: "account"
+                text: "Hesabım"
+                subtitle: repository.account.packageTitle || (repository.account.trial ? "Deneme hesabı" : "")
             }
         }
         Item {
@@ -211,93 +213,56 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            RowLayout {
-                id: topBar
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 30
-                anchors.rightMargin: 30
-                height: 66
-                spacing: 16
-                Text {
-                    objectName: "headerTrialCountdown"
-                    text: repository.trialCountdownText || (repository.account.trial ? "Deneme hesabı" : "Flixify Pro")
-                    color: "#A7B0BE"
-                    font.pixelSize: 12
-                    Layout.fillWidth: true
-                }
-                ActionButton {
-                    text: "Paketleri gör"
-                    quiet: true
-                    visible: repository.trialCountdownStatus === "active" || repository.trialCountdownStatus === "expired"
-                    onClicked: repository.openWebsite("packages")
-                }
-                TextField {
-                    id: search
-                    objectName: "catalogSearch"
-                    Layout.preferredWidth: Math.min(330, root.width / 3)
-                    implicitHeight: 38
-                    placeholderText: "Film, dizi veya kanal ara"
-                    text: repository.query
-                    color: "#F5F6F8"
-                    placeholderTextColor: "#A7B0BE"
-                    font.pixelSize: 13
-                    leftPadding: 16
-                    rightPadding: search.text ? 44 : 16
-                    selectByMouse: true
-                    Accessible.name: "Film, dizi veya kanal ara, Ctrl F"
-                    background: Rectangle {
-                        color: "#13171E"
-                        radius: 19
-                        border.color: search.activeFocus ? "#F5F6F8" : "#29313D"
+            Rectangle {
+                id: trial
+                width: parent.width
+                visible: repository.trialCountdownStatus !== "none"
+                height: visible ? 34 : 0
+                color: "#1c1a1d"
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 26
+                    anchors.rightMargin: 26
+                    spacing: 9
+                    MacIcon {name: "clock";size: 15}
+                    Text {
+                        objectName: "headerTrialCountdown"
+                        text: repository.trialCountdownText
+                        color: "#f9f6f3"
+                        font.weight: Font.DemiBold
+                        font.pixelSize: 12
+                        Layout.fillWidth: true
                     }
-                    onTextEdited: searchDelay.restart()
-                    onAccepted: {
-                        searchDelay.stop();
-                        root.searchAll(text);
-                    }
-                    Keys.onEscapePressed: {
-                        clear();
-                        repository.setQuery("");
-                        focus = false;
-                    }
-                    ActionButton {
-                        visible: !!search.text
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 36
-                        height: 34
-                        quiet: true
-                        symbol: "×"
-                        accessibleLabel: "Aramayı temizle"
-                        onClicked: {
-                            search.clear();
-                            repository.setQuery("");
+                    Button {
+                        id: packages
+                        Accessible.name: "Paketleri gör"
+                        onClicked: repository.openWebsite("packages")
+                        background: Rectangle {radius: 6; color: packages.hovered ? "#282529" : "transparent";border.color: packages.visualFocus ? "#f9f6f3" : "transparent"}
+                        contentItem: RowLayout {
+                            spacing: 6
+                            Text {text:"Paketleri gör";color:"#f9f6f3";font.pixelSize:12;font.weight:Font.DemiBold}
+                            MacIcon {name:"next";size:12}
                         }
                     }
-                    Timer {
-                        id: searchDelay
-                        interval: 160
-                        onTriggered: root.searchAll(search.text)
-                    }
                 }
+                Rectangle { width: parent.width; height: 1; color: "#1fffffff";anchors.bottom: parent.bottom }
             }
-            BrowsePage {
+            Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.top: topBar.bottom
+                anchors.top: trial.bottom
                 anchors.bottom: parent.bottom
-                visible: repository.route !== "account"
-                onInspect: value => root.inspect(value)
-                onPosterFocused: root.posterFocused()
-            }
-            AccountPage {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: topBar.bottom
-                anchors.bottom: parent.bottom
-                visible: repository.route === "account"
+                BrowsePage {
+                    id: browse
+                    anchors.fill: parent
+                    visible: repository.route !== "account"
+                    onInspect: value => root.inspect(value)
+                    onPosterFocused: key => root.posterFocused(key)
+                }
+                AccountPage {
+                    anchors.fill: parent
+                    visible: repository.route === "account"
+                }
             }
         }
     }
@@ -308,7 +273,7 @@ ApplicationWindow {
     AccessExpired { anchors.fill: parent; visible: !repository.bootstrapping && root.accessExpired }
     Rectangle {
         anchors.fill: parent
-        color: "#07090C"
+        color: "#100f11"
         visible: repository.bootstrapping
         Column {
             anchors.centerIn: parent
@@ -323,11 +288,11 @@ ApplicationWindow {
             BusyIndicator {
                 anchors.horizontalCenter: parent.horizontalCenter
                 running: repository.bootstrapping
-                palette.dark: "#FF3545"
+                palette.dark: "#ff5261"
             }
             Text {
                 text: "İçeriklerin hazırlanıyor…"
-                color: "#A7B0BE"
+                color: "#b8b1b6"
                 font.pixelSize: 14
             }
         }
@@ -344,7 +309,7 @@ ApplicationWindow {
             height: 142
             anchors.centerIn: parent
             radius: 16
-            color: "#13171E"
+            color: "#1c1a1d"
             Column {
                 anchors.centerIn: parent
                 spacing: 12
@@ -354,7 +319,7 @@ ApplicationWindow {
                 }
                 Text {
                     text: "Bölümler yükleniyor…"
-                    color: "#F5F6F8"
+                    color: "#f9f6f3"
                     font.pixelSize: 14
                 }
             }

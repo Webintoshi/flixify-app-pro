@@ -60,4 +60,33 @@ void MetadataStore::trim(){auto entries=QDir(root+"/metadata").entryInfoList({"*
 QVariantMap MetadataStore::progress()const {auto r=QJsonDocument::fromJson(readBounded(root+"/progress.json",1024*1024)).object().toVariantMap();return r.size()<=2000?r:QVariantMap{};}
 qint64 MetadataStore::position(const QVariantMap &item)const {auto kind=item.value("kind").toString();if(kind!="movie"&&kind!="episode")return 0;return qMax(qint64(0),progress().value(progressKey(item)).toMap().value("position").toLongLong());}
 QVariantMap MetadataStore::latestEpisode(const QVariantList &episodes)const {auto records=progress();QVariantMap selected;qint64 latest=0;for(const auto&v:episodes){auto item=v.toMap();auto record=records.value(progressKey(item)).toMap();if(record.value("position").toLongLong()>0&&record.value("updatedAt").toLongLong()>latest){latest=record["updatedAt"].toLongLong();selected=item;}}return selected;}
-void MetadataStore::saveProgress(const QVariantMap &item,qint64 pos,qint64 duration,qint64 now){auto kind=item.value("kind").toString();if((kind!="movie"&&kind!="episode")||item.value("scope").toString().isEmpty()||pos<0||duration<=0)return;auto records=progress();auto k=progressKey(item);if(pos>=duration-qMin(qint64(15000),duration/20))records.remove(k);else records[k]=QVariantMap{{"position",qMin(pos,duration)},{"updatedAt",now}};while(records.size()>2000){auto oldest=records.begin();for(auto i=records.begin();i!=records.end();++i)if(i.value().toMap()["updatedAt"].toLongLong()<oldest.value().toMap()["updatedAt"].toLongLong())oldest=i;records.erase(oldest);}atomic(root+"/progress.json",QJsonDocument::fromVariant(records).toJson(QJsonDocument::Compact));}
+void MetadataStore::saveProgress(const QVariantMap &item,qint64 pos,qint64 duration,qint64 now){auto kind=item.value("kind").toString();if((kind!="movie"&&kind!="episode")||item.value("scope").toString().isEmpty()||pos<0||duration<=0)return;auto records=progress();auto k=progressKey(item);if(pos>=duration-qMin(qint64(15000),duration/20))records.remove(k);else {
+    QVariantMap entry{{"position",qMin(pos,duration)},{"updatedAt",now}};
+    if(kind=="episode"){
+        const QVariantMap parent{{"kind","series"},{"id",item.value("seriesID")},{"scope",item.value("scope")}};
+        entry["parent"]=progressKey(parent);
+    }
+    records[k]=entry;
+}while(records.size()>2000){auto oldest=records.begin();for(auto i=records.begin();i!=records.end();++i)if(i.value().toMap()["updatedAt"].toLongLong()<oldest.value().toMap()["updatedAt"].toLongLong())oldest=i;records.erase(oldest);}atomic(root+"/progress.json",QJsonDocument::fromVariant(records).toJson(QJsonDocument::Compact));}
+
+QVariantList MetadataStore::continueWatching(const QVariantList &rows) const {
+    // Progress records contain only opaque scoped keys. Never recover a title or a URL
+    // from storage. The currently authorized catalogue is the source of all metadata.
+    const auto records = progress();
+    QHash<QString, qint64> recent;
+    for (auto it = records.cbegin(); it != records.cend(); ++it) {
+        const auto record = it.value().toMap();
+        if (record.value("position").toLongLong() <= 0) continue;
+        const auto key = record.value("parent", it.key()).toString();
+        recent[key] = qMax(recent.value(key), record.value("updatedAt").toLongLong());
+    }
+    if (recent.isEmpty()) return {};
+    QMultiMap<qint64,QVariant> sorted;
+    for (const auto &value : rows) {
+        const auto item = value.toMap();
+        if (item.value("kind") != "series" && item.value("kind") != "movie") continue;
+        const auto time = recent.value(progressKey(item));
+        if (time > 0) sorted.insert(-time, value);
+    }
+    return sorted.values().mid(0, 20);
+}

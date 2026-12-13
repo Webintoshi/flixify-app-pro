@@ -137,7 +137,7 @@ def main():
     verify_smoke(proof)
     (stage / 'ui_smoke.exe').unlink()
     test_runtime_pruned = prune_test_runtime(stage)
-    assets = {path.name: path.read_bytes() for path in (source / 'resources').iterdir() if path.suffix.lower() in {'.png', '.wav', '.ico'}}
+    assets = {path.name: path.read_bytes() for path in (source / 'resources').iterdir() if path.suffix.lower() in {'.png', '.jpg', '.wav', '.ico'}}
     upstream = {path.name: path.read_bytes() for path in (args.qt / 'lib').glob('Qt6EntryPoint*.lib')}
     private_scan = privacy_diagnostics((stage / 'Flixify Pro.exe').read_bytes(), assets, upstream)
     (proof / 'privacy-diagnostics.json').write_text(json.dumps(private_scan, indent=2) + '\n')

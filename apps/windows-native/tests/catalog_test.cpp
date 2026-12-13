@@ -31,6 +31,103 @@ private slots:
         QVariantList rows{QVariantMap{{"kind","live"},{"title","TRT"},{"countryID","tr"},{"liveCategoryID","national"}},QVariantMap{{"kind","live"},{"title","Spor"},{"countryID","tr"},{"liveCategoryID","sports"}},QVariantMap{{"kind","live"},{"title","Sport"},{"countryID","de"},{"liveCategoryID","sports"}}};
         QCOMPARE(Catalog::filter(rows,{},"sports","tr").size(),1);
     }
+    void mixedCategoriesAndTitleOnlySearch() {
+        const QVariantList items{
+            QVariantMap{{"id","2"},{"kind","series"},{"categoryID","2"},{"categoryName","DE | Diziler"},{"title","Rooster"}},
+            QVariantMap{{"id","1"},{"kind","movie"},{"categoryID","1"},{"categoryName","TR | FİLMLER"},{"title","Işık"}},
+            QVariantMap{{"id","3"},{"kind","live"},{"categoryID","3"},{"categoryName","TR | ULUSAL"},{"liveCategoryID","national"},{"title","TRT 1"}}
+        };
+        const auto categories = Catalog::categories(items,false);
+        QCOMPARE(categories.size(),6);
+        QCOMPARE(categories.first().toMap().value("id").toString(),QString("@kind/live"));
+        QCOMPARE(categories.at(1).toMap().value("id").toString(),QString("@kind/movie"));
+        QCOMPARE(categories.at(2).toMap().value("id").toString(),QString("@kind/series"));
+        for (const auto &v : categories) {
+            auto c = v.toMap();
+            QCOMPARE(Catalog::filter(items,{},c.value("id").toString(),{}).size(),c.value("count").toInt());
+        }
+        QCOMPARE(Catalog::filter(items,"isik","@kind/movie",{}).size(),1);
+        QVERIFY(Catalog::filter(items,"Filmler","@kind/movie",{}).isEmpty());
+        QVERIFY(Catalog::filter(items,"TRT","@kind/series",{}).isEmpty());
+        QCOMPARE(Catalog::filter(items,"trt1","@live/category/national",{}).size(),1);
+    }
+    void channelsAreCountedAfterSelectionAndKeepMacLineup() {
+        QJsonArray groups{QJsonObject{{"category_id",1},{"category_name","TR | Ulusal"}},
+                          QJsonObject{{"category_id",2},{"category_name","DE | Sport"}}};
+        QJsonArray rows;
+        int id=1;
+        for (const auto &name : QStringList{"ATV FHD","Star TV","TRT 1 HD","Kanal D HD","TRT 1 FHD","TRT Spor","NOW","Show TV"})
+            rows.append(QJsonObject{{"stream_id",id++},{"category_id",1},{"name",name}});
+        rows.append(QJsonObject{{"stream_id",99},{"category_id",2},{"name","DE | Sport 1 HD"}});
+        const auto channels = Catalog::curateLive(Catalog::parse("live",rows,groups,"a:v"),{});
+        const auto national = Catalog::filter(channels,{},"national","tr");
+        QStringList names;
+        for (const auto &v : national) names.append(v.toMap().value("title").toString());
+        const QStringList expected{"TRT 1","Kanal D","Star TV","ATV","Show TV","NOW"};
+        QCOMPARE(names,expected);
+        QCOMPARE(national.first().toMap().value("countryTitle").toString(),QString("Türkiye"));
+        const auto tr = Catalog::categories(channels,true,"tr");
+        QCOMPARE(tr.first().toMap().value("count").toInt(),6);
+        QCOMPARE(tr.last().toMap().value("count").toInt(),1);
+        const auto de = Catalog::categories(channels,true,"de");
+        QCOMPARE(de.size(),1);
+        QCOMPARE(de.first().toMap().value("id").toString(),QString("sports"));
+        QCOMPARE(Catalog::countries(channels).first().toMap().value("count").toInt(),7);
+        QCOMPARE(Catalog::filter(channels,"trt1fhd","national","tr").size(),1);
+    }
+    void homePicksAreStableCoveredAndAbsentFromRails() {
+        QVariantList items;
+        for (int i=1;i<=24;++i) {
+            items.append(QVariantMap{{"id",QString::number(i)},{"kind",i%2?"movie":"series"},
+                {"title",QString("Film %1").arg(i)},{"releaseYear",2026},
+                {"categoryName",QString("Grup %1").arg(i%3)},{"artworkURL",i%4?"https://example.com/cover":""}});
+        }
+        const auto result=Catalog::presentation("home",items,1754000000000LL);
+        QCOMPARE(result, Catalog::presentation("home",items,1754000000000LL));
+        const auto heroes=result.value("heroes").toList();
+        QCOMPARE(heroes.size(),5);
+        QCOMPARE(result.value("hero").toMap(),heroes.first().toMap());
+        QSet<QString> ids;
+        for (const auto &v : heroes) {
+            QVERIFY(!v.toMap().value("artworkURL").toString().isEmpty());
+            ids.insert(Catalog::key(v.toMap()));
+        }
+        for (const auto &s : result.value("shelves").toList()) {
+            for (const auto &v : s.toMap().value("items").toList()) {
+                QVERIFY(!ids.contains(Catalog::key(v.toMap())));
+                ids.insert(Catalog::key(v.toMap()));
+            }
+        }
+        QCOMPARE(ids.size(),24);
+        const auto favorites = Catalog::shelves("favorites",items,1754000000000LL);
+        QCOMPARE(favorites.size(),2);
+        QCOMPARE(favorites.first().toMap().value("title").toString(),QString("Filmler"));
+    }
+    void onlyAudienceAppropriateItemsAndValidatedRatings() {
+        QJsonArray groups{QJsonObject{{"category_id",1},{"category_name","TR | Diziler"}},
+                          QJsonObject{{"category_id",2},{"category_name","DE | 18+"}}};
+        QJsonArray rows{QJsonObject{{"series_id",1},{"name","Dizi"},{"category_id",1},{"imdb_rating","8,4"}},
+                        QJsonObject{{"series_id",2},{"name","Dizi 2"},{"category_id",1},{"rating",false},{"rating_5based",4}},
+                        QJsonObject{{"series_id",3},{"name","Dizi 3"},{"category_id",1},{"is_adult",1}},
+                        QJsonObject{{"series_id",4},{"name","Dizi 4"},{"category_id",2}}};
+        const auto result=Catalog::parse("series",rows,groups,"a:v");
+        QCOMPARE(result.size(),2);
+        QCOMPARE(result.first().toMap().value("rating").toDouble(),8.4);
+        QVERIFY(result.first().toMap().value("ratingIsIMDb").toBool());
+        QCOMPARE(result.last().toMap().value("rating").toDouble(),8.0);
+        QVERIFY(!result.last().toMap().value("ratingIsIMDb").toBool());
+    }
+    void programmeGuideHandlesProviderTimeAndTitleVariants() {
+        const QJsonObject plain{{"title","Akşam Haberleri"},{"start","2026-01-01T00:00:00Z"},{"end","2026-01-01T01:00:00Z"}};
+        const QJsonObject encoded{{"title",QString::fromLatin1(QByteArray("Belgesel").toBase64())},
+            {"start_timestamp","1767229200000"},{"end_timestamp","1767232800"}};
+        const auto rows = Catalog::epg(QJsonObject{{"epg_listings",QJsonArray{encoded,plain,plain}}});
+        QCOMPARE(rows.size(),2);
+        QCOMPARE(rows.at(0).toMap().value("title").toString(),QString("Akşam Haberleri"));
+        QCOMPARE(rows.at(1).toMap().value("title").toString(),QString("Belgesel"));
+        QCOMPARE(rows.at(1).toMap().value("startsAt").toLongLong(),1767229200000LL);
+        QCOMPARE(rows.at(1).toMap().value("endsAt").toLongLong(),1767232800000LL);
+    }
     void cachePartitionsSourcesAndRejectsExpiry() {
         QTemporaryDir dir; MetadataStore cache(dir.path());
         cache.write("account:v1","catalog",QVariantList{QVariantMap{{"id","1"}}},10000,1000);
