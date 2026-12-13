@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <stdexcept>
 #include "catalog.h"
 #include "session_store.h"
 #include <QTemporaryDir>
@@ -18,6 +19,71 @@ private slots:
         QJsonArray rows{QJsonObject{{"stream_id",1},{"name","Film (2026)"},{"category_id","1"},{"container_extension","MKV"}},QJsonObject{{"stream_id",2},{"name","Blocked"},{"category_id","2"},{"container_extension","mp4"}},QJsonObject{{"stream_id",3},{"name","Conflict (2026)"},{"year",2025},{"release_year",2026},{"category_id","1"},{"container_extension","mp4"}}};
         auto result=Catalog::parse("movie",rows,groups,"account:v"); QCOMPARE(result.size(),2);
         QCOMPARE(result.first().toMap().value("releaseYear").toInt(),2026); QCOMPARE(result.last().toMap().value("releaseYear").toInt(),0);
+    }
+    void boundNativeMovieGroupsRequireProviderPrefixAndExactName() {
+        const QStringList names{"TR | ANİMASYON", "TR|YABANCI BİLİM KURGU", "DE | ANIMASYON",
+                                "TR | ANIMASYON +18", "ANIMASYON", "TR | ANIMASYON | HD", "TR | Aksiyon (Yabancı)"};
+        QJsonArray groups, rows;
+        for (int i=0; i<names.size(); ++i) {
+            groups.append(QJsonObject{{"category_id",i+1},{"category_name",names.at(i)}});
+            rows.append(QJsonObject{{"stream_id",i+1},{"category_id",i+1},{"name","Film"},{"container_extension","mp4"}});
+        }
+        groups.append(groups.at(0));
+        QCOMPARE(Catalog::nativeMovieGroups(groups), QStringList({"1","2"}));
+        const auto native = Catalog::parse("movie",rows,groups,"a:v",true);
+        QCOMPARE(native.size(),2);
+        QCOMPARE(native.last().toMap().value("id").toString(),QString("2"));
+        const auto legacy = Catalog::parse("movie",rows,groups,"a:v");
+        QCOMPARE(legacy.last().toMap().value("id").toString(),QString("7"));
+        groups.append(QJsonObject{{"category_id","1"},{"category_name","TR | Aile"}});
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, Catalog::nativeMovieGroups(groups));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, Catalog::parse("movie",rows,groups,"a:v",true));
+    }
+    void boundNativeMovieLanguageAndIdentity() {
+        const QJsonArray groups{QJsonObject{{"category_id",1},{"category_name","TR | SERİ FİLMLER"}},
+                                QJsonObject{{"category_id",2},{"category_name","TR | HBOMAX FILM"}}};
+        auto film = [](int stream, int group, const QString &title) {
+            return QJsonObject{{"stream_id",stream},{"category_id",group},{"name",title},{"container_extension","mp4"}};
+        };
+        const QString title = "Film Bölüm 2 - 2011";
+        auto dubbed = film(201,2,title + " [HD]");
+        dubbed["tmdb_id"] = 45;
+        dubbed["audio_tracks"] = QJsonArray{QJsonObject{{"tags",QJsonObject{{"language","tur"}}}}};
+        auto foreign = film(103,1,"Yabancı - 2020");
+        foreign["audio_language"] = "deu";
+        auto first = film(108,1,"Aynı İsim - 2000"), second = film(109,1,"Aynı İsim - 2000");
+        first["tmdb_id"] = 10;
+        second["tmdb_id"] = 11;
+        const QJsonArray rows{film(101,1,title), dubbed, film(102,1,"Diğer [Altyazılı]"), foreign,
+                              film(105,1,"Film Bölüm 1 - 2010"), first, second, film(110,1,"Aynı İsim - 2020")};
+        QJsonArray reversed;
+        for (const auto &row : rows) reversed.prepend(row);
+        for (const auto &input : {rows,reversed}) {
+            const auto result = Catalog::parse("movie",input,groups,"a:v",true);
+            QCOMPARE(result.size(),5);
+            QCOMPARE(Catalog::categories(result,false).size(),2);
+            QCOMPARE(Catalog::filter(result,{},"1",{}).size(),5);
+            const auto other = Catalog::filter(result,{},"2",{});
+            QCOMPARE(other.size(),1);
+            const auto selected = other.first().toMap();
+            QCOMPARE(selected.value("id").toString(),QString("201"));
+            QCOMPARE(selected.value("releaseYear").toInt(),2011);
+            QCOMPARE(selected.value("movieAliases").toMap().value("101").toString(),QString("mp4"));
+        }
+    }
+    void boundNativeRemainsGeneralAudienceOnly() {
+        const QJsonArray groups{QJsonObject{{"category_id",1},{"category_name","TR | Aile"}},
+                                QJsonObject{{"category_id",2},{"category_name","XXX | ADULTS +18"}}};
+        for (const auto &kind : QStringList{"live","series","movie"}) {
+            QJsonArray rows;
+            for (int i=1; i<=4; ++i) {
+                rows.append(QJsonObject{{"stream_id",i},{"series_id",i},{"name",i==4 ? "+18" : "Başlık"},
+                    {"is_adult",i==3 ? "1" : "0"},{"category_id",i==2 ? 2 : 1},{"container_extension","mp4"}});
+            }
+            const auto result = Catalog::parse(kind,rows,groups,"a:v",true);
+            QCOMPARE(result.size(),1);
+            QCOMPARE(result.first().toMap().value("id").toString(),QString("1"));
+        }
     }
     void livePrefersFhdAndKeepsCountryIsolation() {
         QJsonArray groups{QJsonObject{{"category_id","1"},{"category_name","TR | Ulusal"}},QJsonObject{{"category_id","2"},{"category_name","DE | Ulusal"}}};

@@ -4,6 +4,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QSet>
+#include <QStringList>
 #include <QUrl>
 namespace Catalog {
 QString clean(const QJsonValue &, int maximum = 512);
@@ -13,7 +14,8 @@ QString fold(QString);
 QString id(const QJsonValue &);
 QString artwork(const QJsonValue &);
 QString key(const QVariantMap &);
-QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray &groups, const QString &scope);
+QStringList nativeMovieGroups(const QJsonArray &groups);
+QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray &groups, const QString &scope, bool boundNative = false);
 QVariantList curateLive(const QVariantList &, const QSet<QString> &excluded, QHash<QString,QString> *aliases = nullptr);
 QVariantList filter(const QVariantList &, const QString &query, const QString &category, const QString &country);
 QVariantMap series(const QJsonObject &, const QVariantMap &parent);

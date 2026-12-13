@@ -113,6 +113,7 @@ void DesktopAnalytics::setConsent(bool granted) {
 }
 QNetworkReply *DesktopAnalytics::request(const QString &path, const QByteArray &method, const QJsonObject &body, const QString &token, Reply done) {
     QNetworkRequest request(options_.apiBase.resolved(QUrl(path)));
+    request.setRawHeader("X-Flixify-Client-Runtime", "windows");
     request.setTransferTimeout(5000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setRawHeader("Accept", "application/json");

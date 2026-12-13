@@ -1,3 +1,4 @@
+#include "provider_access.h"
 #include "player.h"
 #include "vlc_runtime.h"
 #include <QDateTime>
@@ -95,7 +96,8 @@ void DesktopPlayer::open(const QVariantMap &media) {
   const qint64 expiry = media.value("expiresAt").toLongLong();
   const QUrl url(media.value("url").toString(), QUrl::StrictMode);
   const bool fixtureFile = allowTestMedia_ && url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile();
-  if (!url.isValid() || (!fixtureFile && url.scheme() != "http" && url.scheme() != "https") ||
+  const bool fixtureHost = allowTestMedia_ && url.scheme() == "http" && url.host() == "127.0.0.1";
+  if (!url.isValid() || (!fixtureFile && !fixtureHost && url.scheme() != "https" && !ProviderAccess::boundStream(url)) ||
       (!fixtureFile && url.host().isEmpty()) || !url.userInfo().isEmpty() || !url.fragment().isEmpty() ||
       scope.isEmpty() || item.value("scope").toString() != scope || expiry <= now() ||
       (kind != "live" && kind != "movie" && kind != "episode") || item.value("id").toString().isEmpty()) {

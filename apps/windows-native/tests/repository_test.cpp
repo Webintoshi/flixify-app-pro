@@ -103,6 +103,102 @@ private slots:
         DesktopRepository repo(options);repo.startDeviceLogin();QTRY_VERIFY(repo.account().value("canPlay").toBool());
         QCOMPARE(repo.property("trialCountdownStatus").toString(),QString("none"));QCOMPARE(repo.property("trialRemainingSeconds").toLongLong(),qint64(0));
     }
+    void nativePasswordLoginKeepsCredentialsOutOfQrAndUrl() {
+        FixtureServer server;QTemporaryDir dir;
+        auto session=DeviceLoginFixture::session();
+        session["user"]=QJsonObject{{"id","account"},{"codeSuffix",QJsonValue::Null}};
+        server.overrides["/auth/email/password-login"]=session;
+        RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=dir.path();options.allowLoopbackForTests=true;
+        DesktopRepository repo(options);
+        repo.loginWithPassword(" viewer@example.test "," test-only password ");
+        QVERIFY(repo.emailLoginPending());
+        repo.loginWithPassword("other@example.test","another password");
+        QTRY_VERIFY(repo.account().value("canPlay").toBool());
+        QVERIFY(!repo.emailLoginPending());QVERIFY(repo.codeSuffix().isEmpty());
+        int calls=0;
+        for(const auto &request:server.requests) {
+            QVERIFY(!request.startsWith("POST /auth/device/"));
+            const auto split=request.indexOf("\r\n\r\n");
+            QVERIFY(!request.left(split).contains("test-only password"));
+            if (!request.startsWith("POST /auth/email/password-login ")) {
+                QVERIFY(!request.contains("test-only password"));
+                continue;
+            }
+            ++calls;
+            const auto headers=request.left(split).toLower();
+            QVERIFY(headers.contains("\nx-flixify-client-runtime: windows"));
+            QVERIFY(!headers.contains("\norigin:"));QVERIFY(!headers.contains("\nauthorization:"));
+            const auto body=QJsonDocument::fromJson(request.mid(split+4)).object();
+            QCOMPARE(body.size(),3);QCOMPARE(body["email"].toString(),QString("viewer@example.test"));
+            QCOMPARE(body["password"].toString(),QString(" test-only password "));
+            QCOMPARE(body["deviceName"].toString(),QString("Flixify Windows"));
+        }
+        QCOMPARE(calls,1);
+    }
+    void nativeEmailCodeIsBoundToInstallationAndSupportsRetry() {
+        FixtureServer server;QTemporaryDir dir;
+        const auto challenge=DeviceLoginFixture::emailChallenge();
+        server.overrides["/auth/email/request"]=challenge;
+        server.overrides["/auth/email/verify"]=QJsonObject{{"reason","invalid_or_expired"},{"message","private failure"}};
+        RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=dir.path();options.allowLoopbackForTests=true;
+        DesktopRepository repo(options);repo.requestEmailCode("viewer@example.test");
+        QTRY_VERIFY(repo.emailCodePending());
+        QCOMPARE(repo.maskedEmail(),challenge["maskedEmail"].toString());QVERIFY(repo.emailResendSeconds()>0);
+        repo.requestEmailCode("viewer@example.test");QVERIFY(!repo.emailLoginPending());
+        repo.verifyEmailCode("12x456");QVERIFY(!repo.emailLoginPending());
+        repo.verifyEmailCode("123456");QTRY_VERIFY(!repo.emailLoginPending());
+        QVERIFY(!repo.authenticated()&&repo.emailCodePending()&&!repo.error().isEmpty());
+        QVERIFY(!repo.error().contains("private failure"));
+        server.overrides["/auth/email/verify"]=DeviceLoginFixture::session();
+        repo.verifyEmailCode("012345");QTRY_VERIFY(repo.account().value("canPlay").toBool());
+        QVERIFY(!repo.emailCodePending());QVERIFY(repo.maskedEmail().isEmpty());QCOMPARE(repo.emailResendSeconds(),0);
+        int requests=0,verifications=0;QString installation;
+        for (const auto &request:server.requests) {
+            if (!request.startsWith("POST /auth/email/")) continue;
+            QVERIFY(request.toLower().contains("\nx-flixify-client-runtime: windows"));
+            const auto body=QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n")+4)).object();
+            if (request.startsWith("POST /auth/email/request ")) {
+                ++requests;
+                QCOMPARE(body.size(),5);QCOMPARE(body["intent"].toString(),QString("login"));
+                QCOMPARE(body["platform"].toString(),QString("windows"));
+                installation=body["installationId"].toString();QVERIFY(!installation.isEmpty());
+            } else {
+                ++verifications;
+                QVERIFY(request.startsWith("POST /auth/email/verify "));
+                QCOMPARE(body.size(),4);QCOMPARE(body["installationId"].toString(),installation);
+                QCOMPARE(body["challengeId"],challenge["challengeId"]);QCOMPARE(body["challengeSecret"],challenge["challengeSecret"]);
+                QCOMPARE(body["code"].toString(),verifications==1?QString("123456"):QString("012345"));
+            }
+        }
+        QCOMPARE(requests,1);QCOMPARE(verifications,2);
+    }
+    void nativeEmailCancelAndLogoutRejectLateSessions() {
+        FixtureServer server;QTemporaryDir dir;
+        const QString path="/auth/email/password-login";
+        server.delayedPaths.insert(path);server.overrides[path]=DeviceLoginFixture::session();
+        RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=dir.path();options.allowLoopbackForTests=true;
+        DesktopRepository repo(options);
+        for (int i=0;i<2;++i) {
+            repo.loginWithPassword("viewer@example.test","test-password");
+            QTRY_VERIFY(!server.delayed.isEmpty());
+            if (i==0) repo.cancelEmailLogin(); else repo.logout();
+            if (auto *late=server.delayed.takeFirst();late->state()==QAbstractSocket::ConnectedState)
+                server.respond(late,path);
+            QTest::qWait(40);
+            QVERIFY(!repo.authenticated());QVERIFY(!repo.emailLoginPending());
+        }
+        for (const auto &request:server.requests) QVERIFY(!request.startsWith("GET /me "));
+        server.delayedPaths.clear();
+        auto registration=DeviceLoginFixture::session();
+        registration["registrationRequired"]=true;
+        server.overrides[path]=registration;
+        repo.loginWithPassword("viewer@example.test","test-password");QTRY_VERIFY(!repo.emailLoginPending());
+        QVERIFY(!repo.authenticated());QVERIFY(!repo.error().isEmpty());
+        auto malformed=DeviceLoginFixture::emailChallenge();malformed["challengeSecret"]="bad";
+        server.overrides["/auth/email/request"]=malformed;
+        repo.requestEmailCode("viewer@example.test");QTRY_VERIFY(!repo.emailLoginPending());
+        QVERIFY(!repo.emailCodePending());QVERIFY(!repo.authenticated());
+    }
     void pairingAuthorizationAtFinalDeadlineNeverAdopts() {
         FixtureServer server;QTemporaryDir dir;qint64 monotonic=0;
         server.overrides["/auth/device/start"]=DeviceLoginFixture::challenge();server.delayedPaths.insert("/auth/device/token");
@@ -247,8 +343,64 @@ private slots:
         repo.startDeviceLogin();QTRY_VERIFY(repo.authenticated());QTRY_VERIFY(!repo.busy());QCOMPARE(repo.scope(),QString("account:v1"));
         repo.navigate("movies");QTRY_COMPARE(repo.items().size(),1);repo.playItem(repo.items().first().toMap());QTRY_COMPARE(ready.size(),1);
         auto media=ready.first().first().toMap();QVERIFY(media.value("url").toString().contains("/movie/fixture-user/fixture-secret/1.mp4"));
-        QByteArray traffic;for(auto request:server.requests)traffic+=request;
+        QByteArray traffic;
+        for(const auto &request:server.requests){
+            traffic+=request;
+            const auto headers=request.left(request.indexOf("\r\n\r\n")).toLower();
+            if(request.startsWith("GET /player_api.php?")){
+                QVERIFY(!headers.contains("x-flixify-client-runtime:"));
+                QVERIFY(!headers.contains("authorization:"));
+                QVERIFY(!headers.contains("cookie:"));
+            } else {
+                QVERIFY(headers.contains("x-flixify-client-runtime: windows"));
+                QVERIFY(!headers.contains("paid-v1"));
+                QVERIFY(!headers.contains("\r\norigin:"));
+                QVERIFY(!request.contains("fixture-secret"));
+            }
+        }
         QVERIFY(traffic.contains("/me/provider-session"));QVERIFY(traffic.contains("/player_api.php?"));QVERIFY(!traffic.contains("/me/native"));QVERIFY(!repo.error().contains("fixture-secret"));
+    }
+    void nativeMovieRequestsAreScopedAndIgnoreRowsFromOtherGroups() {
+        FixtureServer server;
+        server.actionOverrides["get_vod_categories"]=QJsonArray{
+            QJsonObject{{"category_id","1"},{"category_name","TR | Aile"}},
+            QJsonObject{{"category_id","2"},{"category_name","TR | Yerli Komedi"}},
+            QJsonObject{{"category_id","3"},{"category_name","DE | Aile"}},
+            QJsonObject{{"category_id","4"},{"category_name","TR | +18"}}
+        };
+        server.actionOverrides["get_vod_streams"]=QJsonArray{
+            QJsonObject{{"stream_id","1"},{"name","Bir Yaz (2025)"},{"category_id","1"},{"container_extension","mp4"}},
+            QJsonObject{{"stream_id","2"},{"name","Deniz (2024)"},{"category_id","2"},{"container_extension","mkv"}},
+            QJsonObject{{"stream_id","3"},{"name","Fremd (2024)"},{"category_id","3"},{"container_extension","mkv"}}
+        };
+        // A row for a different, otherwise allowed category must never be imported here.
+        server.overrides["/player_api.php?username=fixture-user&password=fixture-secret&action=get_vod_streams&category_id=1"]
+            =QJsonArray{
+                QJsonObject{{"stream_id","1"},{"name","Bir Yaz (2025)"},{"category_id","1"},{"container_extension","mp4"}},
+                QJsonObject{{"stream_id","9"},{"name","Unexpected (2024)"},{"category_id","2"},{"container_extension","mkv"}}
+            };
+        QTemporaryDir dir;
+        RepositoryOptions options;
+        options.apiBase=server.base();
+        options.storageDirectory=dir.path();
+        options.allowLoopbackForTests=true;
+        options.boundProviderForTests=true;
+        options.now=[] {return 1900000000000LL;};
+        DesktopRepository repo(options);
+        repo.startDeviceLogin();
+        QTRY_COMPARE(repo.scope(),QString("account:v1"));
+        QTRY_VERIFY(!repo.busy());
+        repo.navigate("movies");
+        QTRY_COMPARE(repo.items().size(),2);
+        QStringList ids;
+        for(const auto &request:server.requests) {
+            if(!request.startsWith("GET /player_api.php?")||!request.contains("action=get_vod_streams"))continue;
+            ids.append(QUrlQuery(QUrl::fromEncoded(request.split(' ').at(1))).queryItemValue("category_id"));
+        }
+        ids.sort();
+        QCOMPARE(ids,QStringList({"1","2"}));
+        for(const auto &item:repo.items())
+            QVERIFY(ids.contains(item.toMap().value("id").toString()));
     }
     void absoluteExpiryRevokesAndRejectsPlayback() {
         FixtureServer server;QTemporaryDir dir;qint64 time=1900000000000LL;RepositoryOptions options;options.apiBase=server.base();options.storageDirectory=dir.path();options.allowLoopbackForTests=true;options.now=[&]{return time;};

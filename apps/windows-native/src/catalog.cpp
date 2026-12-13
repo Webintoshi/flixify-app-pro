@@ -3,6 +3,11 @@
 #include <QDateTime>
 #include <QTimeZone>
 #include <QCollator>
+#ifdef Q_OS_MACOS
+#include <QMutex>
+// Apple locale initialization can race when two background category sorts start together.
+static QMutex catalogCollation;
+#endif
 #include <QMap>
 #include <algorithm>
 #include <stdexcept>
@@ -556,21 +561,165 @@ static void applyRating(QVariantMap &item, const QJsonObject &row) {
     }
 }
 
-QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray &groups, const QString &scope) {
-    if (!QStringList{"live","movie","series"}.contains(kind) || rows.size()>50000 || groups.size()>50000)
-        throw std::runtime_error("catalog limit");
-    QHash<QString,QString> categories;
+// Mirrors FlixifyCore.ProviderParser and Expo TV's movieGroups.mjs for the bound provider.
+static bool nativeMovieCategory(const QString &name) {
+    static const QSet<QString> allowed{
+        "vizyon filmler (yabanci)", "vizyon filmler (yerli)", "netflix film (yabanci)", "netflix film (yerli)",
+        "netflix docu & reality", "disney+ film", "amazon prime film", "hbomax film",
+        "bein movies & tod", "mubi film", "exxen film", "tabii film",
+        "seri filmler", "imdb top list", "marvel", "yerli aksiyon & suc",
+        "yerli fantastik & macera", "yerli bilim kurgu", "yerli komedi", "yerli romantik",
+        "yerli dram", "yerli tarih & savas", "yerli korku & gerilim", "animasyon",
+        "aile", "yabanci aksiyon", "yabanci bilim kurgu", "yabanci dram",
+        "yabanci gerilim", "yabanci gizem", "yabanci fantastik", "yabanci macera",
+        "yabanci komedi", "yabanci romantik", "yabanci savas", "yabanci korku",
+        "yabanci suc", "belgesel filmler", "western filmler", "bollywood",
+        "yesilcam", "kemal sunal", "sener sen", "zeki ve metin",
+        "ferdi tayfur", "jason statham", "jackie chan", "tom cruise",
+        "adam sandler", "harrison ford", "van damme", "bruce willis",
+    };
+    const auto parts = fold(name).split('|');
+    return parts.size() == 2 && parts[0].trimmed() == "tr" && allowed.contains(parts[1].trimmed());
+}
+
+struct ProviderGroups {
+    QHash<QString, QString> names;
     QSet<QString> blocked, movies;
+    QStringList orderedMovies;
+};
+
+static ProviderGroups readGroups(const QJsonArray &groups, bool movie, bool boundNative) {
+    if (groups.size() > 50000) throw std::runtime_error("catalog limit");
+    ProviderGroups result;
     for (const auto &v : groups) {
         const auto r = v.toObject();
         const auto key = id(r["category_id"]), name = clean(r["category_name"],256);
         if (key.isEmpty() || name.isEmpty()) continue;
-        if (categories.contains(key) && categories.value(key) != name)
-            throw std::runtime_error("conflicting category");
-        categories[key] = name;
-        if (isAdultGroup(fold(name))) blocked.insert(key);
-        if (kind == "movie" && movieCategories().contains(label(name))) movies.insert(key);
+        if (result.names.contains(key)) {
+            if (result.names.value(key) != name) throw std::runtime_error("conflicting category");
+            continue;
+        }
+        result.names.insert(key, name);
+        if (isAdultGroup(fold(name))) result.blocked.insert(key);
+        else if (movie && (boundNative ? nativeMovieCategory(name) : movieCategories().contains(label(name)))) {
+            result.movies.insert(key);
+            result.orderedMovies.append(key);
+        }
     }
+    return result;
+}
+
+QStringList nativeMovieGroups(const QJsonArray &groups) {
+    return readGroups(groups, true, true).orderedMovies;
+}
+
+static bool adultFlag(const QJsonValue &flag) {
+    return flag.toBool() || id(flag) == "1" || flag.toString().trimmed().toLower() == "true";
+}
+
+// Match the Turkish audio and duplicate-selection rules in FlixifyCore/TurkishMovieCatalog.swift.
+static void audioLabels(const QJsonValue &value, QStringList &labels, int depth = 0) {
+    if (depth > 8 || labels.size() >= 128) return;
+    if (value.isString()) {
+        const auto text = clean(value);
+        if (!text.isEmpty()) labels.append(fold(text));
+    } else if (value.isArray()) {
+        for (const auto &part : value.toArray()) audioLabels(part, labels, depth+1);
+    } else if (value.isObject()) {
+        const auto track = value.toObject();
+        for (const auto field : {"language","language_code","lang","tags"})
+            audioLabels(track.value(field), labels, depth+1);
+    }
+}
+
+struct MovieEntry {
+    QVariantMap item;
+    QString tmdb, fallback;
+    bool turkish = false;
+};
+
+static bool readMovie(MovieEntry &entry, const QJsonObject &row) {
+    QStringList labels;
+    for (const auto field : {"audio_language","audio_languages","audio_lang","audioLanguage","audioLanguages","audio_tracks","audio"})
+        audioLabels(row.value(field), labels);
+    if (labels.isEmpty()) audioLabels(row.value("language"), labels);
+    const auto declared = std::any_of(labels.cbegin(), labels.cend(), [](const QString &text) {
+        return matches(text, R"(\b(?:tr|tur|turkce|turkish)\b)") &&
+               !matches(text, R"(\b(?:subtitles?|subbed|altyazi(?:li)?)\b)");
+    });
+    if (!labels.isEmpty() && !declared) return false;
+    const auto title = fold(entry.item.value("title").toString());
+    entry.turkish = declared || matches(title, R"(\b(?:turkce|tr)\s+(?:dublaj|ses)\b|\[(?:tr|turkce|turkish)\])");
+    if (!entry.turkish && matches(title, R"(\b(?:altyazili|alt yazili|turkce alt\s*yazi|orijinal (?:dil|ses)|original audio|(?:ingilizce|almanca|fransizca|hollandaca|kurtce) (?:ses|dublaj)|vostfr|subbed)\b|[\[(](?:en|eng|de|deu|fr|fra|nl|ku|english|deutsch|francais|ingilizce|almanca|fransizca|multi|dual|sub|tr sub)[\])])")) return false;
+
+    entry.tmdb = id(row["tmdb_id"]);
+    if (entry.tmdb.isEmpty()) entry.tmdb = id(row["tmdb"]);
+    auto plain = replace(title, R"((?:(?:\s*\[(?:3d|4k|uhd|hd|1080p|720p|uncut|extended|director's cut|turkce dublaj|tr|turkce|turkish)\])|(?:\s*[-|]\s*(?:turkce dublaj|tr dublaj)))+\s*$)");
+    const auto year = rx(R"(\s*(?:[-–—]\s*|\(|\[)((?:19|20)[0-9]{2})(?:\)|\])?\s*$)").match(plain);
+    if (year.hasMatch()) {
+        if (!entry.item.value("releaseYear").toInt()) entry.item["releaseYear"] = year.captured(1).toInt();
+        plain.truncate(year.capturedStart());
+    }
+    const auto name = replace(plain, R"([^\p{L}\p{N}]+)", " ").trimmed();
+    const auto release = entry.item.value("releaseYear").toInt();
+    const auto poster = entry.item.value("artworkURL").toString();
+    if (!name.isEmpty() && release) entry.fallback = "year:" + QString::number(release) + ':' + name;
+    else if (!name.isEmpty() && !poster.isEmpty()) entry.fallback = "poster:" + poster + ':' + name;
+    else entry.fallback = "stream:" + entry.item.value("id").toString();
+    return true;
+}
+
+static QVariantList mergeMovies(const QList<MovieEntry> &movies) {
+    // A title and year may refer to different films. Only bridge a missing TMDB ID if unambiguous.
+    QHash<QString,QString> unique;
+    for (const auto &movie : movies) {
+        if (movie.tmdb.isEmpty()) continue;
+        auto it = unique.find(movie.fallback);
+        if (it == unique.end()) unique.insert(movie.fallback, movie.tmdb);
+        else if (it.value() != movie.tmdb) it.value().clear();
+    }
+    QHash<QString,qsizetype> positions, streams;
+    QList<bool> preferred;
+    QVariantList result;
+    for (const auto &movie : movies) {
+        const auto tmdb = movie.tmdb.isEmpty() ? unique.value(movie.fallback) : movie.tmdb;
+        const auto identity = tmdb.isEmpty() ? movie.fallback : "tmdb:" + tmdb;
+        const auto stream = movie.item.value("id").toString();
+        const auto pos = streams.value(stream, positions.value(identity, -1));
+        if (pos < 0) {
+            positions.insert(identity, result.size());
+            streams.insert(stream, result.size());
+            result.append(movie.item);
+            preferred.append(movie.turkish);
+            continue;
+        }
+        streams.insert(stream, pos);
+        const auto current = result.at(pos).toMap();
+        const auto old = current.value("id").toString();
+        const bool preferNew = old != stream && (preferred.at(pos) != movie.turkish ? movie.turkish :
+                                                 stream.toLongLong() < old.toLongLong());
+        auto main = preferNew ? movie.item : current;
+        const auto &other = preferNew ? current : movie.item;
+        auto groups = current.value("otherMovieCategories").toMap();
+        groups.insert(other.value("categoryID").toString(), other.value("categoryName"));
+        groups.remove(main.value("categoryID").toString());
+        if (!groups.isEmpty()) main["otherMovieCategories"] = groups;
+        auto aliases = current.value("movieAliases").toMap();
+        aliases.insert(other.value("id").toString(), other.value("extension"));
+        aliases.remove(main.value("id").toString());
+        if (!aliases.isEmpty()) main["movieAliases"] = aliases;
+        result[pos] = main;
+        preferred[pos] = preferred.at(pos) || movie.turkish;
+    }
+    return result;
+}
+
+QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray &groups, const QString &scope, bool boundNative) {
+    if (!QStringList{"live","movie","series"}.contains(kind) || rows.size()>50000)
+        throw std::runtime_error("catalog limit");
+    const auto policy = readGroups(groups, kind == "movie", boundNative);
+    const bool nativeMovies = boundNative && kind == "movie";
+    QList<MovieEntry> movies;
     QSet<QString> seen;
     QVariantList output;
     output.reserve(rows.size());
@@ -578,11 +727,12 @@ QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray
         const auto row = v.toObject();
         const auto key = id(row[kind=="series" ? "series_id" : "stream_id"]);
         const auto title = clean(row["name"]), category = id(row["category_id"]);
-        if (key.isEmpty() || title.isEmpty() || seen.contains(key) ||
+        if (key.isEmpty() || title.isEmpty() || (!nativeMovies && seen.contains(key)) ||
             matches(title.toLower(),"^(?:data:image/|/9j/|ivborw0kggo|r0lgod)") ||
             (title.size()>=160 && matches(title,R"(^[A-Za-z0-9+/=\s]+$)"))) continue;
         // Windows currently accepts only general-audience provider sessions.
-        if (blocked.contains(category) || row["is_adult"].toBool() || id(row["is_adult"])=="1") continue;
+        if (policy.blocked.contains(category) || adultFlag(row["is_adult"]) ||
+            (boundNative && isAdultGroup(fold(title)))) continue;
         const auto declaration = row["container_extension"];
         auto ext = declaration.toString().toLower();
         if (!extensions.contains(ext)) {
@@ -590,19 +740,25 @@ QVariantList parse(const QString &kind, const QJsonArray &rows, const QJsonArray
                                  (declaration.isString() && declaration.toString().isEmpty());
             ext = kind != "live" ? QString() : missing ? "ts" : "m3u8";
         }
-        if (kind=="movie" && (!movies.contains(category) || ext.isEmpty())) continue;
+        if (kind=="movie" && (!policy.movies.contains(category) || ext.isEmpty())) continue;
         const auto picture = row["stream_icon"];
         QVariantMap item{{"id",key},{"kind",kind},{"title",title},{"sourceTitle",title},
-            {"categoryID",category},{"categoryName",categories.value(category)},
+            {"categoryID",category},{"categoryName",policy.names.value(category)},
             {"artworkURL",artwork(picture.isNull() || picture.isUndefined() ? row["cover"] : picture)},
             {"extension",ext},{"scope",scope},{"seriesID",QString()},{"season",0},{"episode",0},
             {"description",clean(row["plot"],8192)},{"releaseYear",kind=="live" ? 0 : releaseYear(row,title)}};
         if (kind != "live") applyRating(item,row);
         indexSearch(item);
-        output.append(item);
-        seen.insert(key);
+        if (nativeMovies) {
+            MovieEntry entry;
+            entry.item = std::move(item);
+            if (readMovie(entry, row)) movies.append(std::move(entry));
+        } else {
+            output.append(item);
+            seen.insert(key);
+        }
     }
-    return output;
+    return nativeMovies ? mergeMovies(movies) : output;
 }
 
 QVariantList curateLive(const QVariantList &items, const QSet<QString> &excluded, QHash<QString,QString> *mapping) {
@@ -640,6 +796,9 @@ QVariantList curateLive(const QVariantList &items, const QSet<QString> &excluded
             for (const auto &entry : entries) (*mapping)[entry.first.value("id").toString()] = selectedId;
         }
     }
+#ifdef Q_OS_MACOS
+    QMutexLocker lock(&catalogCollation);
+#endif
     QCollator collator(QLocale("tr_TR"));
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
@@ -675,7 +834,8 @@ QVariantList filter(const QVariantList &items, const QString &query, const QStri
                 if (item.value("kind") != selected) continue;
             } else if (liveFilter) {
                 if (item.value("kind") != "live" || item.value("liveCategoryID") != selected) continue;
-            } else if (item.value("categoryID") != selected) continue;
+            } else if (item.value("categoryID") != selected &&
+                       !item.value("otherMovieCategories").toMap().contains(selected)) continue;
         }
         if (!needle.isEmpty()) {
             if (!item.contains("_search")) indexSearch(item);
@@ -686,7 +846,7 @@ QVariantList filter(const QVariantList &items, const QString &query, const QStri
     return result;
 }
 
-QVariantMap series(const QJsonObject &raw,const QVariantMap &parent){if(parent.value("kind")!="series"||!raw["episodes"].isObject())throw std::runtime_error("invalid series");QVariantList rows;QSet<QString> seen;int count=0;for(const auto &bucket:raw["episodes"].toObject()){if(!bucket.isArray()||bucket.toArray().size()>5000||(count+=bucket.toArray().size())>5000)throw std::runtime_error("series limit");for(const auto &v:bucket.toArray()){auto r=v.toObject();auto i=id(r["id"]),ext=r["container_extension"].toString().toLower();auto positive=[](const QJsonValue &v){return v.isDouble()?v.toInt():v.toString().toInt();};int season=positive(r["season"]),episode=positive(r["episode_num"]);if(i.isEmpty()||seen.contains(i)||!extensions.contains(ext)||season<1||season>999||episode<1||episode>9999)continue;auto info=r["info"].toObject();auto row=parent;auto title=clean(r["title"]);row["id"]=i;row["kind"]="episode";row["seriesID"]=parent.value("id");row["season"]=season;row["episode"]=episode;row["title"]=title.isEmpty()?QString::fromUtf8("%1. Bölüm").arg(episode):title;row["sourceTitle"]=row["title"];row["extension"]=ext;row["description"]=clean(info["plot"],8192);auto art=artwork(info["movie_image"]);if(!art.isEmpty())row["artworkURL"]=art;rows.append(row);seen.insert(i);}}
+QVariantMap series(const QJsonObject &raw,const QVariantMap &parent){if(parent.value("kind")!="series"||!raw["episodes"].isObject())throw std::runtime_error("invalid series");QVariantList rows;QSet<QString> seen;int count=0;for(const auto &bucket:raw["episodes"].toObject()){if(!bucket.isArray()||bucket.toArray().size()>5000||(count+=bucket.toArray().size())>5000)throw std::runtime_error("series limit");for(const auto &v:bucket.toArray()){auto r=v.toObject();auto i=id(r["id"]),ext=r["container_extension"].toString().toLower();auto positive=[](const QJsonValue &v){return v.isDouble()?v.toInt():v.toString().toInt();};int season=positive(r["season"]),episode=positive(r["episode_num"]);if(i.isEmpty()||seen.contains(i)||!extensions.contains(ext)||season<1||season>999||episode<1||episode>9999)continue;auto info=r["info"].toObject();auto row=parent;auto title=clean(r["title"]);if(adultFlag(r["is_adult"])||adultFlag(info["is_adult"])||isAdultGroup(fold(title)))continue;row["id"]=i;row["kind"]="episode";row["seriesID"]=parent.value("id");row["season"]=season;row["episode"]=episode;row["title"]=title.isEmpty()?QString::fromUtf8("%1. Bölüm").arg(episode):title;row["sourceTitle"]=row["title"];row["extension"]=ext;row["description"]=clean(info["plot"],8192);auto art=artwork(info["movie_image"]);if(!art.isEmpty())row["artworkURL"]=art;rows.append(row);seen.insert(i);}}
 std::sort(rows.begin(),rows.end(),[](const QVariant&a,const QVariant&b){auto x=a.toMap(),y=b.toMap();return std::make_tuple(x["season"].toInt(),x["episode"].toInt(),x["id"].toString().toLongLong())<std::make_tuple(y["season"].toInt(),y["episode"].toInt(),y["id"].toString().toLongLong());});QVariantList seasons;int previous=-1;for(const auto &v:rows){auto row=v.toMap();int number=row["season"].toInt();if(number!=previous){seasons.append(QVariantMap{{"number",number},{"episodes",QVariantList{}}});previous=number;}auto s=seasons.last().toMap();auto episodes=s["episodes"].toList();episodes.append(row);s["episodes"]=episodes;seasons.last()=s;}return {{"series",parent},{"seasons",seasons}};}
 QVariantList episodes(const QVariantMap &d){QVariantList result;for(const auto&s:d.value("seasons").toList())result+=s.toMap().value("episodes").toList();return result;}
 static qint64 programmeTime(const QJsonValue &value) {
@@ -768,6 +928,11 @@ QVariantList categories(const QVariantList &rows, bool live, const QString &coun
         const auto id = item.value(live ? "liveCategoryID" : "categoryID").toString();
         if (id.isEmpty()) continue;
         if (++counts[id] == 1 && !live) labels[id] = categoryLabel(item.value("categoryName").toString());
+        if (!live && item.contains("otherMovieCategories")) {
+            const auto extra = item.value("otherMovieCategories").toMap();
+            for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+                if (++counts[it.key()] == 1) labels[it.key()] = categoryLabel(it.value().toString());
+        }
     }
     QVariantList result;
     const auto add = [&](const QString &id, const QString &title, int count) {
@@ -781,6 +946,9 @@ QVariantList categories(const QVariantList &rows, bool live, const QString &coun
         for (const auto &kind : QStringList{"live","movie","series"})
             add("@kind/" + kind, kindLabels.value(kind), kinds.value(kind));
     }
+#ifdef Q_OS_MACOS
+    QMutexLocker lock(&catalogCollation);
+#endif
     QCollator collator(QLocale("tr_TR"));
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);

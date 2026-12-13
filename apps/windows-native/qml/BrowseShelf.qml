@@ -49,7 +49,7 @@ Column {
         spacing: 15
         clip: true
         reuseItems: true
-        cacheBuffer: 160
+        cacheBuffer: 0 // Prevent background incubation while a session is being replaced.
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: true
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }

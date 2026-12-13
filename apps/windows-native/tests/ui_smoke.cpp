@@ -119,6 +119,21 @@ class FixtureServer final : public QTcpServer {
         const auto expiryText = QDateTime::fromMSecsSinceEpoch(expiry, Qt::UTC).toString(Qt::ISODateWithMs);
         if (url.path() == "/analytics/config") value=QJsonObject{{"schema",1},{"consentVersion",1},{"windows",QJsonObject{{"enabled",true},{"measurementId","G-FIXTURE1"}}}};
         else if (url.path() == "/auth/refresh") value = DeviceLoginFixture::session("fixture-account");
+        else if (url.path().startsWith("/auth/email/") && request.startsWith("POST ")) {
+            const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+            const bool windowsLogin = body["email"].toString() == "preview@example.test" &&
+                                      body["deviceName"].toString() == "Flixify Windows";
+            if (url.path() == "/auth/email/password-login" && windowsLogin && body["password"].toString() == " fixture password ")
+                value = DeviceLoginFixture::session("fixture-account");
+            else if (url.path() == "/auth/email/request" && windowsLogin && body["platform"].toString() == "windows" &&
+                     body["intent"].toString() == "login")
+                value = DeviceLoginFixture::emailChallenge();
+            else if (url.path() == "/auth/email/verify" && body["code"].toString() == "012345" &&
+                     body["challengeId"] == DeviceLoginFixture::emailChallenge().value("challengeId") &&
+                     body["challengeSecret"] == DeviceLoginFixture::emailChallenge().value("challengeSecret"))
+                value = DeviceLoginFixture::session("fixture-account");
+            else value = QJsonObject{};
+        }
         else if (url.path() == "/auth/device/start") value = DeviceLoginFixture::challenge();
         else if (url.path() == "/auth/device/token") {
             value = deviceApproved ? DeviceLoginFixture::authorized(DeviceLoginFixture::session("fixture-account"))
@@ -514,13 +529,41 @@ int main(int argc,char **argv) {
     if(!until([&]{return !repository.pairingQrSource().isEmpty();}))return finish("QR login did not become available",7);
     if(!capture(root,QDir(output).filePath("login.png")))return finish("Login screenshot failed",7);
     if(visual(root->contentItem(),"loginCode")||!visual(root->contentItem(),"emailLoginAction"))return finish("Email login control is missing or the old code input remains",7);
+    auto email=visual(root->contentItem(),"emailAddress"), password=visual(root->contentItem(),"emailPassword");
+    auto code=visual(root->contentItem(),"emailOneTimeCode"), submit=visual(root->contentItem(),"emailLoginAction");
+    if(!email || !password || !code || !email->isVisible() || !password->isVisible() || code->isVisible() || submit->isEnabled())
+        return finish("Native login fields or initial validation missing",7);
     BrowserLoginRecorder browser;
     QDesktopServices::setUrlHandler("https", &browser, "record");
-    const bool opened = click(root, "emailLoginAction") && until([&]{return !browser.url.isEmpty();});
+    auto enterEmail = [&] {
+        email->setProperty("text",QStringLiteral("preview@example.test"));
+        QMetaObject::invokeMethod(email,"textEdited");
+        return repository.pairingQrSource().isEmpty();
+    };
+    auto signedIn = [&] {return repository.authenticated() && repository.welcomeVisible() && !repository.busy();};
+    auto signedOut = [&] {return !repository.authenticated() && !repository.pairingQrSource().isEmpty();};
+    if(!enterEmail() || submit->isEnabled())return finish("Typing an email did not stop QR login or allowed a blank password",7);
+    password->setProperty("text",QStringLiteral(" fixture password "));
+    if(password->property("displayText").toString()==password->property("text").toString() ||
+       !click(root,"emailLoginAction") || !until(signedIn) || !password->property("text").toString().isEmpty())
+        return finish("Native password login or credential clearing failed: "+repository.error(),7);
+    repository.logout();
+    if(!until(signedOut) || !enterEmail() || !click(root,"emailChangeMethod") || !click(root,"emailLoginAction") ||
+       !until([&]{return repository.emailCodePending() && code->isVisible() && !repository.emailLoginPending();}))
+        return finish("Native login code request failed: "+repository.error(),7);
+    code->setProperty("text",QStringLiteral("01234"));
+    auto resend=visual(root->contentItem(),"emailResend");
+    if(submit->isEnabled() || !resend || !resend->isVisible() || resend->isEnabled())
+        return finish("Native login code length or resend limit not enforced",7);
+    code->setProperty("text",QStringLiteral("012345"));
+    code->forceActiveFocus();
+    QTest::keyClick(root,Qt::Key_Return);
+    if(!until(signedIn) || !code->property("text").toString().isEmpty())return finish("Native code verification failed: "+repository.error(),7);
     QDesktopServices::unsetUrlHandler("https");
-    if(!opened || browser.url != QUrl("https://flixify.vip/giris-yap?device_code=BCDF-GHJK") ||
-       !repository.emailLoginPending() || repository.authenticated())
-        return finish("Email login did not open the expected Flixify approval flow",7);
+    if(!browser.url.isEmpty())return finish("Native email sign-in attempted to open a browser",7);
+    report["nativeEmailLogin"]=QJsonObject{{"password",true},{"oneTimeCode",true},{"browserOpened",false}};
+    repository.logout();
+    if(!until(signedOut))return finish("QR login did not resume after email logout",7);
     fixture.deviceApproved = true;
     if(!until([&]{return repository.authenticated()&&repository.welcomeVisible();}))return finish("Welcome fixture offer failed: "+repository.error(),8);
     if(!capture(root,QDir(output).filePath("welcome.png")))return finish("Welcome screenshot failed",8);

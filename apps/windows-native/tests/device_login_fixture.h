@@ -4,6 +4,17 @@
 #include <QJsonObject>
 
 namespace DeviceLoginFixture {
+inline QJsonObject emailChallenge() {
+    return {
+        {"delivery", "accepted"},
+        {"challengeId", "00000000-0000-0000-0000-000000000003"},
+        {"challengeSecret", QString(43, 'b')},
+        {"maskedEmail", "v***@example.test"},
+        {"expiresInSeconds", 300},
+        {"resendAfterSeconds", 30}
+    };
+}
+
 inline QJsonObject challenge() {
     // Test-only QR (Segno 3-M, scale 6, quiet zone 4) for the fixture URI below.
     // BCDF-GHJK belongs only to the loopback server. Scanning is not an approval.

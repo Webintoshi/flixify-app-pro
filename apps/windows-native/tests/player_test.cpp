@@ -43,6 +43,27 @@ class PlayerTest : public QObject {
   Q_OBJECT
  private slots:
   void init() { FakeVlc::reset(); }
+  void allowsOnlyExplicitBoundStreamsOverHttp() {
+    DesktopPlayer player;
+    player.setSurface(1);
+    auto payload=media();
+    for (const auto &url : QStringList{
+           "http://untrusted.invalid/movie/user/pass/1.mp4",
+           "http://tv.flixify.vip:8081/movie/user/pass/1.mp4",
+           "http://tv.flixify.vip.example:8080/movie/user/pass/1.mp4",
+           "http://tv.flixify.vip:8080/movie/user/pass/1.mp4?other",
+           "http://tv.flixify.vip:8080/movie/user/../1.mp4",
+           "http://tv.flixify.vip:8080/player_api.php"}) {
+      payload["url"]=url;
+      player.open(payload);
+      QVERIFY(!player.active());
+    }
+    payload["url"]="http://tv.flixify.vip:8080/movie/user/pass/1.mp4";
+    player.open(payload);
+    QTRY_VERIFY(player.hasCurrentVideoFrame());
+    player.close();
+    player.releaseSurface(1);
+  }
   void actualBufferingEventsAreObservedWithoutChangingPlaybackOrLoading() {
     DesktopPlayer player;player.setSurface(1);player.open(media());
     QTRY_VERIFY(player.playing()&&player.hasVideoFrame());

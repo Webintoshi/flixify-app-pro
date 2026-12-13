@@ -14,6 +14,7 @@ struct RepositoryOptions {
     std::function<qint64()> analyticsClock;
     std::function<qint64()> deviceLoginClock;
     std::function<qint64()> trialCountdownClock;
+    bool boundProviderForTests = false;
 };
 
 class DesktopRepository final : public QObject {
@@ -34,6 +35,9 @@ class DesktopRepository final : public QObject {
     REPO_PROPERTY(QString, pairingStatus)
     REPO_PROPERTY(int, pairingRemaining)
     REPO_PROPERTY(bool, emailLoginPending)
+    REPO_PROPERTY(bool, emailCodePending)
+    REPO_PROPERTY(QString, maskedEmail)
+    REPO_PROPERTY(int, emailResendSeconds)
     REPO_PROPERTY(QString, error)
     REPO_PROPERTY(QString, route)
     REPO_PROPERTY(QString, query)
@@ -73,6 +77,9 @@ public:
     REPO_GET(bool, analyticsAvailable) REPO_GET(bool, analyticsPromptVisible) REPO_GET(QString, analyticsChoice)
     REPO_GET(QString, pairingCode) REPO_GET(QString, pairingQrSource) REPO_GET(QString, pairingStatus) REPO_GET(int, pairingRemaining)
     REPO_GET(bool, emailLoginPending)
+    REPO_GET(bool, emailCodePending)
+    REPO_GET(QString, maskedEmail)
+    REPO_GET(int, emailResendSeconds)
     REPO_GET(QString, error) REPO_GET(QString, route) REPO_GET(QString, query) REPO_GET(QString, category)
     REPO_GET(QString, country) REPO_GET(QString, sectionTitle) REPO_GET(QString, codeSuffix) REPO_GET(QString, scope)
     REPO_GET(QVariantMap, account) REPO_GET(QVariantMap, hero) REPO_GET(QVariantMap, seriesDetail) REPO_GET(QVariantMap, welcome)
@@ -88,7 +95,10 @@ public:
     QString trialCountdownText() const;
     qint64 trialRemainingSeconds() const;
     Q_INVOKABLE void startDeviceLogin();
-    Q_INVOKABLE void startEmailLogin();
+    Q_INVOKABLE void loginWithPassword(QString email, QString password);
+    Q_INVOKABLE void requestEmailCode(QString email);
+    Q_INVOKABLE void verifyEmailCode(QString code);
+    Q_INVOKABLE void cancelEmailLogin();
     Q_INVOKABLE void cancelDeviceLogin();
     Q_INVOKABLE void retryDeviceBootstrap();
     Q_INVOKABLE void restore();
