@@ -256,10 +256,14 @@ Window {
                 anchors.top: parent.top
                 width: parent.width
                 height: heading.implicitHeight + 48
-                visible: opacity > 0
+                // Keep the first input after idle actionable, even before the next frame.
+                visible: controlsWindow.chromeVisible || opacity > 0
                 enabled: controlsWindow.chromeVisible
                 opacity: controlsWindow.chromeVisible ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutQuad } }
+                Behavior on opacity {
+                    enabled: !controlsWindow.chromeVisible
+                    NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
+                }
                 Rectangle {
                     anchors.fill: parent
                     gradient: Gradient {
@@ -442,10 +446,14 @@ Window {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: footerContents.implicitHeight + 51
-                visible: opacity > 0
+                // Keep the first input after idle actionable, even before the next frame.
+                visible: controlsWindow.chromeVisible || opacity > 0
                 enabled: controlsWindow.chromeVisible
                 opacity: controlsWindow.chromeVisible ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutQuad } }
+                Behavior on opacity {
+                    enabled: !controlsWindow.chromeVisible
+                    NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
+                }
                 Rectangle {
                     anchors.fill: parent
                     gradient: Gradient {

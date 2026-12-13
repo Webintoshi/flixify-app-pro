@@ -410,11 +410,12 @@ bool playerPanels(QQuickWindow *overlay,DesktopPlayer &player,const QString &out
     if(player.item().value("kind")=="episode")names.insert(2,{"playerEpisodesAction","playerEpisodeMenu"});
     if(player.live())names.insert(2,{"playerGuideAction","playerGuideMenu"});
     for(const auto &entry:names) {
+        player.interact();
         auto action=visual(overlay->contentItem(),entry.first);
         if(!action||!action->isVisible()||!action->isEnabled()) {
             panels.append(QJsonObject{{"name",entry.second},{"opened",false},{"error","Required player action is missing, hidden or disabled"}});passed=false;continue;
         }
-        player.interact();const bool clicked=click(overlay,entry.first);auto panel=overlay->findChild<QObject *>(entry.second);
+        const bool clicked=click(overlay,entry.first);auto panel=overlay->findChild<QObject *>(entry.second);
         const bool opened=clicked&&panel&&until([&]{return panel->property("visible").toBool();},1000);
         const bool held=opened&&overlay->property("held").toBool();
         QJsonObject geometry;const bool anchored=opened&&settledPanelGeometry(panel,action,overlay,geometry);
@@ -712,7 +713,14 @@ int main(int argc,char **argv) {
     const auto subtitleMenu=overlay?overlay->findChild<QObject *>("playerSubtitleMenu"):nullptr;
     if(!subtitleMenu||subtitleMenu->property("count").toInt()!=subtitles.size()+1)return finish("Subtitle menu duplicated its off entry or omitted a track",52);
     for(const auto &names:QList<QPair<QString,QString>>{{"playerAudioAction","playerAudioMenu"},{"playerSubtitleAction","playerSubtitleMenu"}}) {
-        player.interact();if(!overlay||!click(overlay,names.first))return finish("Track menu control failed",40);
+        // The controls can be idle after track polling. The first click must work
+        // without an extra mouse move or an animation delay.
+        player.interact();
+        if(!click(overlay,names.first)) {
+            auto action=visual(overlay->contentItem(),names.first);
+            return finish(QString("Track menu control failed: %1, controls=%2, visible=%3, enabled=%4")
+                .arg(names.first).arg(player.controlsVisible()).arg(action&&action->isVisible()).arg(action&&action->isEnabled()),40);
+        }
         auto menu=overlay->findChild<QObject *>(names.second);
         if(!menu||!until([&]{return menu->property("visible").toBool();}))return finish("Track menu did not open",41);
         QTest::keyClick(QGuiApplication::focusWindow()?QGuiApplication::focusWindow():overlay,Qt::Key_Escape);
