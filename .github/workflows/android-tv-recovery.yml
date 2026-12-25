@@ -47,6 +47,18 @@ jobs:
           logfile="$RUNNER_TEMP/flixify-gradle.log"
           if ! ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 2>&1 | tee "$logfile"; then
             grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)|Read timed out' "$logfile"
+            # The RN plugin targets JDK 17, which setup-java already installed.
+            # If only its optional toolchain downloader is unavailable, retry
+            # with that JDK in this disposable emulator build.
+            if grep -Fq "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '0.5.0'] was not found" "$logfile"; then
+              "$JAVA_HOME/bin/javac" -version | grep -E '^javac 17[.]'
+              settings=../node_modules/@react-native/gradle-plugin/settings.gradle.kts
+              line='plugins { id("org.gradle.toolchains.foojay-resolver-convention").version("0.5.0") }'
+              grep -Fxq "$line" "$settings"
+              grep -Fvx "$line" "$settings" > "$settings.tmp"
+              mv "$settings.tmp" "$settings"
+            fi
+            sleep 12
             ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --refresh-dependencies
           fi
       - name: Prepare the sample artwork and videos
