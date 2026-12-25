@@ -4,6 +4,7 @@ back() { adb shell input keyevent KEYCODE_BACK; sleep 0.5; }
 search_term() {
   tap "$1"
   sleep 0.9
+  if [ "$1" = "Filmlerde ara" ]; then capture Film-Arama; fi
   adb shell input text "$2"
   back
   capture "$3"
@@ -45,7 +46,10 @@ page 'Dizi-Liste' '1. Sezon · İlk Bölüm' focused
 before=$(start_count)
 press CENTER
 wait_frame 'episode' "$before" 5500
+sleep 1.25
+capture 'Dizi-Oynatici'
 pause_video
+capture 'Dizi-Duraklatildi'
 tap '10 saniye ileri sar'
 sleep 0.8
 capture 'Dizi-Ileri'
@@ -73,11 +77,40 @@ tap 'Hesabım'
 page 'Hesabim' 'Yayın hattı'
 tap 'Test bilgisi'
 sleep 0.8
-capture 'Hesap-Test-Bilgisi'
-back
+page 'Hesap-Test-Bilgisi' 'OK' clickable
+tap 'OK'
+sleep 0.45
 tap 'Çıkış yap'
-sleep 0.8
-capture 'Hesap-Cikis-Onay'
+page 'Hesap-Cikis-Onay' 'Vazgeç' clickable
+tap 'Vazgeç'
+sleep 0.45
+tap 'Canlı TV'
+wait_for 'TRT 1' clickable
+before=$(start_count)
+tap 'TRT 1'
+wait_frame 'live' "$before" 9000
+sleep 1
+capture 'Canli-Oynatici'
+tap 'Oynatıcı ayarları'
+page 'Canli-Ayarlar' 'Görüntü boyutu'
+back
+back
+wait_for 'TRT 1' focused
+capture 'Canli-Odak'
+tap 'Filmler'
+wait_for 'Big Buck Bunny' clickable
+before=$(start_count)
+tap 'Big Buck Bunny'
+wait_frame 'movie' "$before" 5500
+sleep 1.6
+capture 'Film-Oynatici'
+pause_video
+capture 'Film-Duraklatildi'
+tap 'Tam ekran'
+sleep 0.6
+capture 'Film-Tam-Ekran'
+press CENTER
+wait_for 'Tam ekran' clickable
 back
 tap 'Ana Sayfa'
 tap 'Kategoriler'

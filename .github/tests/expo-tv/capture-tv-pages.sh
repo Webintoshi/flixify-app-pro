@@ -70,7 +70,11 @@ nav_photo() {
 nav_dialog() {
   if nav_tap "$1"; then
     nav_photo "$2" "$3" || true
-    nav_back
+    case "$1" in
+      'Test bilgisi') nav_tap 'OK' || press CENTER ;;
+      'Çıkış yap') nav_tap 'Vazgeç' ;;
+      *) nav_back ;;
+    esac
   fi
 }
 nav_entry() {
