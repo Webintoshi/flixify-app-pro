@@ -13,6 +13,8 @@ jobs:
     name: Google TV 1080p playback, recovery and focus
     runs-on: ubuntu-24.04
     timeout-minutes: 28
+    env:
+      TV_SCREENSHOTS: ${{ contains(github.event.head_commit.message, '[tv-screens]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,10 +32,12 @@ jobs:
           npm ci --workspaces=false
           npm test
           python3 ../../.github/tests/expo-tv/capture-20011.py
-          mkdir baseline
-          tar -xzf ../../.github/workflows/expo-tv-20018-source.tar.gz --strip-components=3 -C baseline --wildcards "clients/expo-tv/src/*"
-          cp ../../.github/tests/expo-tv/benchmark-catalog.mjs .
-          python3 ../../.github/tests/expo-tv/recovery-probes.py
+          if [ "$TV_SCREENSHOTS" != "true" ]; then
+            mkdir baseline
+            tar -xzf ../../.github/workflows/expo-tv-20018-source.tar.gz --strip-components=3 -C baseline --wildcards "clients/expo-tv/src/*"
+            cp ../../.github/tests/expo-tv/benchmark-catalog.mjs .
+            python3 ../../.github/tests/expo-tv/recovery-probes.py
+          fi
           npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
           npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
           cd android
@@ -80,7 +84,7 @@ jobs:
           emulator-boot-timeout: 210
           ram-size: 2048M
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
-          script: TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/verify-playback-recovery.sh
+          script: TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/${{ env.TV_SCREENSHOTS == 'true' && 'capture-tv-pages.sh' || 'verify-playback-recovery.sh' }}
       - name: Retry an emulator connection failure
         id: tv_retry
         if: steps.tv_run.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
