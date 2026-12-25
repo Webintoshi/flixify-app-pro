@@ -24,7 +24,12 @@ adb shell input keyevent KEYCODE_BACK
 tap 'Giriş yap'
 wait_for '2008 Filmler'
 wait_for 'Ana Sayfa' focused
-page 'Ana-Sayfa' 'Sonraki öne çıkan'
+sleep 0.75
+capture 'Ana-Sayfa'
+if [ "${TV_CAPTURE_FILTERS:-false}" = true ]; then
+  source .github/tests/expo-tv/capture-tv-filters.sh
+  exit 0
+fi
 adb shell input dpad keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
 wait_for 'Filmler' focused
 press CENTER
@@ -96,7 +101,7 @@ extra_tv_views() {
   for section in Haber Spor Çocuk Belgesel 7/24 Ulusal; do
     if nav_tap "$section"; then sleep 0.4; capture "Canli-${section//\//-}"; fi
   done
-  nav_entry 'Bu kategoride ara' 'Canli-Arama'
+  nav_entry 'Bu kategoride kanal ara' 'Canli-Arama'
   if nav_tap 'Filmler'; then
     nav_dialog 'Kategoriler' 'Kategori ara' 'Film-Kategoriler'
     if nav_tap 'Big Buck Bunny seçenekleri'; then

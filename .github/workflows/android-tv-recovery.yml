@@ -84,7 +84,7 @@ jobs:
           emulator-boot-timeout: 210
           ram-size: 2048M
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
-          script: TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/${{ env.TV_SCREENSHOTS == 'true' && 'capture-tv-pages.sh' || 'verify-playback-recovery.sh' }}
+          script: TV_CAPTURE_FILTERS=${{ contains(github.event.head_commit.message, '[filters]') }} TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/${{ env.TV_SCREENSHOTS == 'true' && 'capture-tv-pages.sh' || 'verify-playback-recovery.sh' }}
       - name: Retry an emulator connection failure
         id: tv_retry
         if: steps.tv_run.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
