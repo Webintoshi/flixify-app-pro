@@ -48,14 +48,19 @@ const episodeLayout = (_, index) => ({index, length: episodeHeight, offset: inde
 function EpisodeList({parts, lastId, start, back}) {
   const [target, setTarget] = useState(() => Math.max(0, parts.findIndex(item => item.id === lastId)));
   const initialIndex = useRef(Math.max(0, target - 1));
-  return <FlatList data={parts} style={styles.detailScroll} keyExtractor={item => item.id}
-    initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false}
-    initialScrollIndex={initialIndex.current || undefined} getItemLayout={episodeLayout}
-    scrollAnimationEnabled={false} extraData={target}
-    renderItem={({item, index}) => <View style={styles.episode}>
-      <Button preferred={target === index} onFocus={() => setTarget(null)} onPress={() => start(item)}>{item.title}</Button>
-    </View>}
-    ListFooterComponent={<Button onPress={back}>Geri</Button>}/>;
+  const [height, setHeight] = useState();
+  // On TV, VirtualizedList wraps its ScrollView in a focus guide. Give the
+  // scroll view the remaining measured space instead of flex inside that guide.
+  return <View style={styles.detailScroll} onLayout={event => setHeight(event.nativeEvent.layout.height)}>
+    <FlatList data={parts} style={{height}} keyExtractor={item => item.id}
+      initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false}
+      initialScrollIndex={initialIndex.current || undefined} getItemLayout={episodeLayout}
+      scrollAnimationEnabled={false} extraData={target}
+      renderItem={({item, index}) => <View style={styles.episode}>
+        <Button preferred={target === index} onFocus={() => setTarget(null)} onPress={() => start(item)}>{item.title}</Button>
+      </View>}
+      ListFooterComponent={<Button onPress={back}>Geri</Button>}/>
+  </View>;
 }
 
 export default function Browse({source, logout, recheck, loadAccount, requestFavorites}) {

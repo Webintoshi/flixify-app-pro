@@ -311,7 +311,9 @@ if [ "${TV_CHECK_LOCALIZED_CATALOG:-0}" = 1 ]; then
 fi
 tap 'Orman Günlüğü'
 before=$(start_count)
-tap '1. Sezon · İlk Bölüm'
+wait_for '1. Sezon · İlk Bölüm' focused
+capture 'Dizi-Liste'
+press CENTER
 wait_frame 'episode-1' "$before" 5500
 capture 'Dizi-Oynatici'
 pause_video
