@@ -57,18 +57,40 @@ function Program({channel, guide, compact, favorite, toggle, canFavorite, contro
   </View>;
 }
 
+// Keep the list mounted when just the programme or focus preview changes.
+// Pressable updates the focused card locally.
+const ChannelStrip = memo(function ChannelStrip({channels, list, tileWidth, compact, restore, controls, point, open, more}) {
+  return <View style={{height: compact ? 73 : 91}}>
+    <FlatList ref={list} horizontal data={channels} keyExtractor={itemKey} extraData={restore}
+      scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.cards} windowSize={5} initialNumToRender={10} maxToRenderPerBatch={8}
+      removeClippedSubviews={false} getItemLayout={(_, i) => ({length: tileWidth+10, offset:(tileWidth+10)*i, index:i})}
+      renderItem={({item, index}) => {
+        const key = 'live:' + itemKey(item);
+        const control = controls(key);
+        return <TvControl label={item.title} style={focused => [styles.card, {width:tileWidth,height: compact ? 59 : 75},focused && styles.active]}
+          preferred={control.preferred} focusStyle={styles.focus} onFocus={() => { point({index, id: item.id}); control.onFocus(); }}
+          onPress={() => open(item, false, key)} onLongPress={() => more(item,key)}>
+          <LiveLogo channel={item}/>
+        </TvControl>;
+      }}/>
+  </View>;
+});
+
 export default function TvLive({channels, selected, pills, changeCategory, controls, open, more,
   restore, favorite, toggleFavorite, canFavorite, guideFor, requestGuide, all, search, countries, refresh}) {
   const {width, height} = useWindowDimensions();
   const compact = height < 490;
   const tileWidth = Math.max(86, Math.round((width - 105) / (width < 780 ? 6.3 : 7.4)) - 10);
-  const [pointed, point] = useState(channels[0]);
-  const channel = useMemo(() => channels.includes(pointed) ? pointed : channels[0], [channels, pointed]);
+  const [pointed, point] = useState(() => ({index: 0, id: channels[0].id}));
+  // The index is stable during navigation. Recover by id after a catalogue refresh.
+  const channel = useMemo(() => channels[pointed.index]?.id === pointed.id
+    ? channels[pointed.index] : channels.find(item => item.id === pointed.id) || channels[0], [channels, pointed]);
   const restoredIndex = useMemo(() => restore ? channels.findIndex(c => 'live:' + itemKey(c) === restore) : -1, [restore, channels]);
   const list = React.useRef(null);
   useEffect(() => {
     if (restoredIndex < 0) return;
-    point(channels[restoredIndex]);
+    point({index: restoredIndex, id: channels[restoredIndex].id});
     list.current?.scrollToIndex({index: restoredIndex, animated: false, viewPosition: 0.35});
   }, [channels, restoredIndex]);
   useEffect(() => requestGuide?.(channel), [channel, requestGuide]);
@@ -92,21 +114,8 @@ export default function TvLive({channels, selected, pills, changeCategory, contr
         <Text style={styles.rowTitle}>{selected === 'favorite' || selected === 'recent' ? filters.title : (filters?.title || 'Canlı') + ' kanallar'}</Text>
         <Text numberOfLines={1} style={styles.detail}>{channels.length} kanal</Text>
       </View>
-      <View style={{height: compact ? 73 : 91}}>
-        <FlatList ref={list} horizontal data={channels} keyExtractor={itemKey} extraData={restore}
-          scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.cards} windowSize={5} initialNumToRender={10} maxToRenderPerBatch={8}
-          removeClippedSubviews={false} getItemLayout={(_, i) => ({length: tileWidth+10, offset:(tileWidth+10)*i, index:i})}
-          renderItem={({item}) => {
-            const key = 'live:' + itemKey(item);
-            const control = controls(key);
-            return <TvControl label={item.title} style={focused => [styles.card, {width:tileWidth,height: compact ? 59 : 75},focused && styles.active]}
-              preferred={control.preferred} focusStyle={styles.focus} onFocus={() => {point(item);control.onFocus();}}
-              onPress={() => open(item, false, key)} onLongPress={() => more(item,key)}>
-              <LiveLogo channel={item}/>
-            </TvControl>;
-          }}/>
-      </View>
+      <ChannelStrip channels={channels} list={list} tileWidth={tileWidth} compact={compact} restore={restore}
+        controls={controls} point={point} open={open} more={more}/>
       <TVFocusGuideView autoFocus>
         <ScrollView horizontal scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categories}>
           {pills.map(pill => <Action key={pill.id} title={pill.title} count={pill.count} variant="pill"

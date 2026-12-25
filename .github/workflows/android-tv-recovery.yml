@@ -73,7 +73,7 @@ jobs:
           curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
           "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
           "$ffmpeg_bin" -v error -i clip.mp4 -t 2.5 -c:v copy -map 0:v -f data - | wc -c > partial-bytes
-          "$ffmpeg_bin" -v error -ss 12 -i clip.mp4 -frames:v 1 backdrop.jpg
+          "$ffmpeg_bin" -v error -ss 4.6 -i clip.mp4 -frames:v 1 backdrop.jpg
           "$ffmpeg_bin" -v error -ss 0.8 -i clip.mp4 -frames:v 1 live-scene.jpg
           # Choose scene frames rather than trailer credits on the poster shelf.
           scenes=(0.8 4.6 7.4 11.3 13.5 12.3 16.4 17.6)

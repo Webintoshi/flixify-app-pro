@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Alert, BackHandler, FlatList, Image, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import {requireOptionalNativeModule} from 'expo';
 import {episodes, media} from './catalog.mjs';
@@ -222,13 +222,13 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const nextEpisode = episodeIndex >= 0 ? playingEpisodes[episodeIndex + 1] : undefined;
   const focusedDetail = detail && summary?.key === itemKey(detail) ? summary : null;
 
-  function focus(id) {
+  const focus = useCallback(id => {
     setRailOpen(id.startsWith('rail:') && !initialFocus.current);
     initialFocus.current = false;
     if (restore === id) setRestore(null);
     cue.current?.focus(id).catch(() => {});
-  }
-  const controls = id => ({onFocus: () => focus(id), preferred: restore === id});
+  }, [cue, restore]);
+  const controls = useCallback(id => ({onFocus: () => focus(id), preferred: restore === id}), [focus, restore]);
   const isFavorite = item => matchingFavoriteIds(favorites.keys, item).length > 0;
   const canFavorite = () => favorites.ready;
 
@@ -298,7 +298,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     return () => listener.remove();
   }, [playing, detail, screen, query, category, grid]);
 
-  function start(item, channelChange = false) {
+  const start = useCallback((item, channelChange = false) => {
     try {
       const uri = media(source, item);
       const measurementId = beginPlayback(item.kind, channelChange);
@@ -312,8 +312,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       if (detail) setDetailError(error.message);
       else Alert.alert('Yayın açılamadı', error.message);
     }
-  }
-  function open(item, inspect, origin) {
+  }, [source, cue, detail]);
+  const open = useCallback((item, inspect, origin) => {
     setDialog(null);
     setRestore(null);
     returnTo.current = origin;
@@ -323,7 +323,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     } else {
       start(item);
     }
-  }
+  }, [start]);
   function changeChannel(index) {
     const item = channelRows[index];
     if (!item) return;
@@ -358,9 +358,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     closeDialog();
   }
 
-  const tileActions = {
-    open, controls, prefix, more: (item, origin) => setDialog({type: 'item', item, origin}),
-  };
+  const more = useCallback((item, origin) => setDialog({type: 'item', item, origin}), []);
+  const tileActions = {open, controls, prefix, more};
   const favoriteActions = {favorite: isFavorite, canFavorite, toggleFavorite: favorites.toggle};
   const showOptions = (item, origin) => open(item, true, origin);
   const showSearch = () => setDialog({type: 'search', origin: 'search'});

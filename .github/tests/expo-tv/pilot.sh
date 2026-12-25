@@ -171,7 +171,7 @@ play_live() {
 }
 
 guide() {
-  local before requests
+  local before requests check
   requests=$(request_total)
   press DOWN
   see 'Şimdi yayında'
@@ -199,9 +199,16 @@ guide() {
   photo 07-Kanal-Gecisi
   last_channel 101
   test "$(request_total)" = "$((requests+1))"
-  see 'Kanal D'
+  # Assert one consistent accessibility snapshot. Taking a second UI dump
+  # can straddle the automatic hide on a slow software-rendered emulator.
+  for check in 1 2 3; do
+    if ! dump; then continue; fi
+    if has 'Kanal D' && has 'Büyük Macera' && has 'Duraklat' clickable; then break; fi
+    if has 'Oynatıcı kontrollerini göster' focused; then press CENTER; fi
+  done
+  has 'Kanal D'
   has 'Duraklat' clickable
-  see 'Büyük Macera'
+  has 'Büyük Macera'
   adb logcat -d -s FlixifyVlc:I | grep -F 'Switching channel on existing Media3 player'
   back
   see 'Kanal D' focused
@@ -255,6 +262,34 @@ without_program() {
   photo 26-Spor-Oynatici
   back
   see 'TRT Spor' focused
+}
+
+# Use fresh playbacks so the protective fallback for multiple failures
+# inside one unstable stream is not confused with a first stall.
+repeat_recovery() {
+  local attempt before prior opened
+  see 'TRT Spor' focused
+  for attempt in {2..10}; do
+    before=$(start_count)
+    prior=$(recovery_count)
+    opened=$(request_total)
+    press CENTER
+    wait_frame "restart-$attempt" "$before" 9000
+    last_channel 116
+    sleep 2
+    test "$(request_total)" = "$((opened+1))"
+    recovery_ok=0
+    curl -fsS -X POST http://127.0.0.1:18788/freeze/live.ts -o /dev/null
+    wait_recovery "$prior"
+    test "$recovery_ok" = 1
+    grep -Fq "Fixture froze /live.ts at GET count $((opened+1))" "$evidence/fixture.log"
+    test "$(request_total)" = "$((opened+2))"
+    last_channel 116
+    back
+    see 'TRT Spor' focused
+    record "Recovery $attempt kept the same channel and restored focus"
+  done
+  test "$(recovery_count)" = 10
 }
 
 # Exercise the *home* channel order past the original 14-item shelf.
@@ -430,6 +465,7 @@ stage live_settings
 stage home_previews
 stage channel_keys
 stage without_program
+stage repeat_recovery
 
 adb shell dumpsys gfxinfo "$package" >"$evidence/gfxinfo.txt"
 adb shell dumpsys gfxinfo "$package" framestats >"$evidence/framestats.txt"
