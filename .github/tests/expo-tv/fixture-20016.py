@@ -30,7 +30,15 @@ if check_locales:
 
 
 class Fixture(catalog.Fixture):
+    hold_movie = False
+
     def do_POST(self):
+        if self.path == "/freeze/next-movie":
+            with self.request_lock:
+                Fixture.hold_movie = True
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path == "/freeze/live.ts":
             return playback.do_POST(self)
         return super().do_POST()
@@ -46,7 +54,26 @@ class Fixture(catalog.Fixture):
                     return self.send_error(404)
                 self.log_message("Opened Turkish series variant")
         if path in ("/live/demo/demo/2.ts", "/live/demo/demo/101.ts"):
+            self.log_message("Selected fixture channel %s", path.split("/")[-1])
             return self.test_live()
+        if path == "/movie/demo/demo/1.mp4":
+            with self.request_lock:
+                hold, Fixture.hold_movie = Fixture.hold_movie, False
+            if hold:
+                payload = Path("clip.mp4").read_bytes()
+                end = payload.index(b"mdat") + 4 + int(Path("partial-bytes").read_text())
+                assert 0 < end < len(payload)
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.write(payload[:end])
+                self.wfile.flush()
+                self.log_message("Fixture froze movie after %d bytes", end)
+                time.sleep(25)
+                return
+            self.log_message("Movie opened at %s", self.headers.get("Range", "start"))
         if path.startswith("/series/demo/demo/") and path.endswith(".mkv"):
             self.log_message("Requested episode %s", path.rsplit("/", 1)[-1])
             self.path = "/episode.mkv"

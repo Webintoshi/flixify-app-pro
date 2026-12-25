@@ -248,7 +248,7 @@ export default function Player({
     if (live || !Number.isFinite(value.positionMs) || !Number.isFinite(value.durationMs) || value.durationMs <= 0) return;
     // Keep exact progress for a retry, but repaint the clock at most once per second.
     const {positionMs, durationMs, seekable} = value;
-    if (seekable && positionMs > 0 && positionMs < durationMs) lastPosition.current = positionMs;
+    if (seekable && positionMs >= 0 && positionMs < durationMs) lastPosition.current = positionMs;
     setProgress(previous => previous.seekable === seekable && previous.durationMs === durationMs &&
       Math.floor(previous.positionMs / 1000) === Math.floor(positionMs / 1000)
       ? previous : {positionMs, durationMs, seekable});

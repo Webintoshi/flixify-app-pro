@@ -33,15 +33,7 @@ jobs:
           mkdir baseline
           tar -xzf ../../.github/workflows/expo-tv-20018-source.tar.gz --strip-components=3 -C baseline --wildcards "clients/expo-tv/src/*"
           cp ../../.github/tests/expo-tv/benchmark-catalog.mjs .
-          sed -i '/export default function Account({load, logout, close}) {/a\  useEffect(() => { require("../benchmark-catalog.mjs").benchmark().catch(e => console.error(e.message)); }, []);' src/Account.jsx
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("src/timing.js")
-          text = path.read_text()
-          anchor = "  const elapsed = Math.round(performance.now() - selection.startedAt);"
-          assert text.count(anchor) == 1
-          path.write_text(text.replace(anchor, anchor + "\n  console.info('TV fixture first frame', selection.kind, elapsed);"))
-          PY
+          python3 ../../.github/tests/expo-tv/recovery-probes.py
           npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
           npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
           cd android
@@ -62,6 +54,7 @@ jobs:
           ln -s . fixture
           curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
           "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
+          "$ffmpeg_bin" -v error -i clip.mp4 -t 2.5 -c:v copy -map 0:v -f data - | wc -c > partial-bytes
           "$ffmpeg_bin" -v error -ss 12 -i clip.mp4 -frames:v 1 backdrop.jpg
           for index in {0..7}; do
             "$ffmpeg_bin" -v error -ss "$((index * 3 + 2))" -i clip.mp4 -frames:v 1 -vf crop=320:480:240:0 "poster-$index.jpg"

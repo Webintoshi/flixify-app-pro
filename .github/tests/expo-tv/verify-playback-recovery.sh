@@ -358,14 +358,58 @@ fi
 
 if [ "${TV_CHECK_CHANNEL_FOCUS:-0}" = 1 ]; then
   adb shell input keyevent KEYCODE_BACK
+  tap 'Hesabım'
+  wait_for 'İzleme paketi'
+  for attempt in {1..90}; do
+    adb logcat -d -s ReactNativeJS:I | grep 'TV catalog benchmark' >"$evidence/catalog.log" || true
+    if grep -q 'TV catalog benchmark complete' "$evidence/catalog.log"; then break; fi
+    sleep 1
+  done
+  cat "$evidence/catalog.log"
+
+  # The server only supplies the first 2.5 seconds of this request. Keep the
+  # original three film start measurements separate from this fault injection.
+  tap 'Filmler'
+  before=$(start_count)
+  curl -fsS -X POST http://127.0.0.1:18788/freeze/next-movie -o /dev/null
+  tap 'Big Buck Bunny'
+  wait_frame 'movie-stall' "$before" 5500
+  for attempt in {1..50}; do
+    adb logcat -d -s FlixifyVlc:I >"$evidence/vod.log"
+    if grep -q 'fixture resumed' "$evidence/vod.log"; then break; fi
+    sleep 0.5
+  done
+  python3 - "$evidence" <<'PY' | tee -a "$evidence/playback-timings.txt"
+from pathlib import Path
+import re
+import sys
+
+folder = Path(sys.argv[1])
+http = (folder / "fixture.log").read_text().split("Fixture froze movie after ")
+assert len(http) == 2 and "Movie opened at" in http[1], "No new connection after movie stall"
+log = (folder / "vod.log").read_text()
+assert log.count("retry engine=media3 reason=stall live=false") == 1
+last, target = map(int, re.search(r"fixture hold ptsMs=(\d+) targetMs=(\d+)", log).groups())
+first, elapsed = map(int, re.search(r"fixture resumed ptsMs=(\d+) elapsedMs=(\d+)", log).groups())
+print(f"Movie recovery last={last} target={target} first={first} elapsed={elapsed} ms")
+assert last >= 1000 and abs(first - last) <= 500 and abs(first - target) <= 500
+assert 8000 <= elapsed <= 13000
+PY
+  adb shell input keyevent KEYCODE_BACK
+  wait_for 'Big Buck Bunny'
+
   tap 'Canlı TV'
   before=$(start_count)
   tap 'TRT 1'
   wait_frame 'channel-start' "$before" 9000
-  # The previous button is disabled on the first channel.
+  wait_for 'Duraklat' clickable
   press RIGHT
   # Android can consume the first direction when leaving touch mode.
-  if dump && node_for 'Duraklat' focused >/dev/null; then press RIGHT; fi
+  for attempt in {1..3}; do
+    dump || continue
+    if node_for 'Sonraki kanal' focused >/dev/null; then break; fi
+    if node_for 'Duraklat' focused >/dev/null; then press RIGHT; break; fi
+  done
   wait_for 'Sonraki kanal' focused
   before=$(start_count)
   press CENTER
@@ -377,17 +421,15 @@ if [ "${TV_CHECK_CHANNEL_FOCUS:-0}" = 1 ]; then
   before=$(start_count)
   press CENTER
   wait_frame 'channel-previous' "$before" 9000
+  wait_for 'Sonraki kanal' focused
   wait_for 'TRT 1'
+  grep 'Selected fixture channel' "$evidence/fixture.log" | tail -3 | awk '{print $NF}' >"$evidence/channels.txt"
+  diff <(printf '%s\n' 2.ts 101.ts 2.ts) "$evidence/channels.txt"
+  [[ $(adb logcat -d -s FlixifyVlc:I | grep -c 'Switching channel on existing Media3 player') -eq 2 ]]
   adb shell input keyevent KEYCODE_BACK
   wait_for 'TRT 1' focused
   echo 'D-pad next, previous and Back returned to TRT 1 with focus.'
-  tap 'Hesabım'
-  for attempt in {1..90}; do
-    adb logcat -d -s ReactNativeJS:I | grep 'TV catalog benchmark' >"$evidence/catalog.log" || true
-    if grep -q 'TV catalog benchmark complete' "$evidence/catalog.log"; then break; fi
-    sleep 1
-  done
-  cat "$evidence/catalog.log"
+
   grep -q 'TV catalog benchmark complete' "$evidence/catalog.log"
 fi
 
