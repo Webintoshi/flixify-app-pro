@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {directoryItems} from './catalog.mjs';
+import {directoryItems, fold} from './catalog.mjs';
 import {curateChannels} from './liveLineup.mjs';
 import {catalogChoices, prepareDirectory, queryMatcher} from './browseCatalog.mjs';
 
 const source = {sourceVersion: 'fixture', moviePolicy: 'general-audience-only', livePolicy: {excludedIds: ['9']}};
 const groups = [{id: '1', name: 'TR | Kanal 10'}, {id: '2', name: 'TR | Kanal 2'}];
+
+test('optimized title folding stays compatible with Turkish search and audience markers', () => {
+  const reference = text => text.toLocaleLowerCase('tr').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+  for (const value of ['Iİıi', 'ÇçĞğİıÖöŞşÜü', 'YETİŞKİN 18+', 'I\u0307stanbul', 'Éléphant',
+    'Gece / ΝΎΧΤΑ', 'الليل', 'TR | Örnek Yapım 992 (2021) [TR]', 'İpek [DE]']) {
+    assert.equal(fold(value), reference(value));
+  }
+});
 
 test('a failed catalog cannot break other sections or contribute to category counts', async () => {
   const rows = await prepareDirectory(source, 'series', groups, [

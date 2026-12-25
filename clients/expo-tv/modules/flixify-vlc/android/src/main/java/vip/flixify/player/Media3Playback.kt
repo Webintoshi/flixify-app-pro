@@ -43,6 +43,7 @@ internal class Media3Playback(
     private const val OPEN_TIMEOUT_MS = 14_000L
     private const val FIRST_FRAME_TIMEOUT_MS = 4_500L
     private const val LIVE_STALL_TIMEOUT_MS = 2_500L
+    private const val VOD_NO_DATA_TIMEOUT_MS = 4_500L
     private const val VOD_STALL_TIMEOUT_MS = 8_000L
     private const val STABLE_WINDOW_MS = 25_000L
     private const val TRACK_INDEX_FACTOR = 1_000
@@ -71,6 +72,7 @@ internal class Media3Playback(
 
   private class Session(val media: MediaItem, val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
     val firstDataAt = AtomicLong(-1L)
+    val lastDataAt = AtomicLong(requestedAt)
     val lastFrameAt = AtomicLong(requestedAt)
     var openAt = -1L
     var trackAt = -1L
@@ -242,7 +244,10 @@ internal class Media3Playback(
     override fun onTransferStart(dataSource: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     override fun onTransferEnd(dataSource: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     override fun onBytesTransferred(dataSource: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
-      if (isNetwork && bytesTransferred > 0 && source.firstDataAt.compareAndSet(-1, SystemClock.elapsedRealtime())) {
+      if (!isNetwork || bytesTransferred <= 0) return
+      val now = SystemClock.elapsedRealtime()
+      source.lastDataAt.set(now)
+      if (source.firstDataAt.compareAndSet(-1, now)) {
         clock.post { if (session === source) listener.onFirstData() }
       }
     }
@@ -277,7 +282,7 @@ internal class Media3Playback(
             if (source.live) switchToVlc("reconnect-timeout", source.recoveryAt) else fail()
             return
           }
-        } else if (stallMs >= (if (source.live) LIVE_STALL_TIMEOUT_MS else VOD_STALL_TIMEOUT_MS)) {
+        } else if (stallMs >= stallTimeout(exo, source, now)) {
           recover(exo, source, "stall")
           if (session !== source) return
         }
@@ -288,6 +293,15 @@ internal class Media3Playback(
       }
       clock.postDelayed(this, 250)
     }
+  }
+
+  // A seekable movie with an empty buffer and a silent connection can resume
+  // sooner. Keep the longer decoder budget when media is still arriving.
+  private fun stallTimeout(exo: ExoPlayer, source: Session, now: Long): Long = when {
+    source.live -> LIVE_STALL_TIMEOUT_MS
+    source.seekable && exo.playbackState == Player.STATE_BUFFERING &&
+      now - source.lastDataAt.get() >= VOD_NO_DATA_TIMEOUT_MS -> VOD_NO_DATA_TIMEOUT_MS
+    else -> VOD_STALL_TIMEOUT_MS
   }
 
   private fun fail() {

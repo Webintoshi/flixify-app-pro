@@ -6,8 +6,27 @@ export const kinds = {
   live: ['Canlı TV', 'get_live_categories', 'get_live_streams'],
   series: ['Diziler', 'get_series_categories', 'get_series']
 };
-export const fold = value => String(value || '').toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
-const adult = value => /\b(xxx|adult[s]?|yetiskin(ler)?|erotik)\b|18\+|\+18/.test(fold(value));
+const latinLetters = {Ç:'c', ç:'c', Ğ:'g', ğ:'g', İ:'i', ı:'i', Ö:'o', ö:'o', Ş:'s', ş:'s', Ü:'u', ü:'u'};
+export function fold(value) {
+  const text = String(value || '');
+  // Both dotted and dotless i collapse to i in this search key. Keep the
+  // full Turkish locale and Unicode decomposition for all other alphabets.
+  if (!/[^\x00-\x7fÇçĞğİıÖöŞşÜü]/.test(text)) {
+    return text.replace(/[ÇçĞğİıÖöŞşÜü]/g, letter => latinLetters[letter]).toLowerCase();
+  }
+  return text.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
+}
+const adultMarker = /\b(xxx|adult[s]?|yetiskin(ler)?|erotik)\b|18\+|\+18/;
+const adult = value => adultMarker.test(fold(value));
+const vodTitles = new WeakMap();
+export function vodSearchTitle(item) {
+  let value = vodTitles.get(item);
+  if (value === undefined) {
+    value = fold([item.title, ...(item.alternateTitles || [])].join('\n'));
+    vodTitles.set(item, value);
+  }
+  return value;
+}
 const validId = id => /^[1-9]\d{0,14}$/.test(String(id));
 const validExt = ext => ['ts','m3u8','mp4','mkv','avi','m4v','mov','webm'].includes(ext);
 export function checkSource(s, accountId, now = Date.now()) {
@@ -89,9 +108,8 @@ function vodLanguage(row, title, category, markers) {
   return groupLanguage && turkishAudio.test(groupLanguage) ? 2 : groupLanguage && foreignAudio.test(groupLanguage) ? 0 : 1;
 }
 
-function vodEntry(item, row) {
+function vodEntry(item, row, title) {
   // Match the Mac film catalog: TMDB first, then a title with a year or identical artwork.
-  const title = fold(item.title);
   const prefix = openingTag.exec(title);
   const withoutPrefix = title.slice(prefix?.[0].length ?? 0);
   const suffix = endingTag.exec(withoutPrefix);
@@ -105,8 +123,10 @@ function vodEntry(item, row) {
   const markers = [prefix?.[1] || prefix?.[2], suffix?.[0], tagBeforeYear?.[0]].filter(Boolean).join(' ');
   const fallback = name && (year ? 'year:' + year + ':' + name : item.art ? 'poster:' + item.art + ':' + name : '');
   const tmdb = [row.tmdb_id, row.tmdb].find(validId);
+  const result = {...item, year};
+  vodTitles.set(result, title);
   return {
-    item: {...item, year},
+    item: result,
     tmdb: tmdb == null ? '' : String(tmdb),
     fallback,
     language: vodLanguage(row, title, item.category, markers),
@@ -173,11 +193,14 @@ export function* directorySteps(s, kind, groups, rows) {
   const vod = new Map();
   let processed = 0;
   for (const r of rows) {
-    if (++processed % 16 === 0) yield;
+    if (++processed % 8 === 0) yield;
     const id = String((kind === 'series' ? r?.series_id : r?.stream_id) ?? '');
     const category = byCategory.get(String(r?.category_id));
     if (!validId(id) || typeof r.name !== 'string' || !r.name.trim() || !category) continue;
-    if (s.moviePolicy !== 'paid-package' && (Number(r.is_adult) === 1 || adult(r.name))) continue;
+    const restrict = s.moviePolicy !== 'paid-package';
+    if (restrict && Number(r.is_adult) === 1) continue;
+    const foldedName = restrict ? fold(r.name) : undefined;
+    if (restrict && adultMarker.test(foldedName)) continue;
     if (kind === 'live' && excluded.has(id)) continue;
     const ext = String(r.container_extension || (kind === 'live' ? 'ts' : '')).toLowerCase();
     if (kind !== 'series' && !validExt(ext)) continue;
@@ -198,7 +221,7 @@ export function* directorySteps(s, kind, groups, rows) {
 
     if (!title || title.length > 512 || /^(?:data:image\/|\/9j\/|ivborw0kggo|r0lgod)/i.test(title) ||
         title.length >= 160 && /^[A-Za-z0-9+/=\s]+$/.test(title)) continue;
-    const entry = vodEntry(item, r);
+    const entry = vodEntry(item, r, title === r.name && foldedName !== undefined ? foldedName : fold(title));
     const former = vod.get(id);
     if (!former) {
       vod.set(id, entry);

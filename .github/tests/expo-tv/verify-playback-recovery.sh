@@ -395,7 +395,7 @@ last, target = map(int, re.search(r"fixture hold ptsMs=(\d+) targetMs=(\d+)", lo
 first, elapsed = map(int, re.search(r"fixture resumed ptsMs=(\d+) elapsedMs=(\d+)", log).groups())
 print(f"Movie recovery last={last} target={target} first={first} elapsed={elapsed} ms")
 assert last >= 1000 and abs(first - last) <= 500 and abs(first - target) <= 500
-assert 8000 <= elapsed <= 13000
+assert 4500 <= elapsed < 8000, "An empty, stalled movie buffer should resume before the decoder timeout"
 PY
   adb shell input keyevent KEYCODE_BACK
   wait_for 'Big Buck Bunny'

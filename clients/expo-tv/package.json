@@ -12,7 +12,8 @@
     "expo-crypto": "~56.0.5",
     "expo-secure-store": "~56.0.4",
     "react": "19.2.3",
-    "react-native": "npm:react-native-tvos@0.85.3-3"
+    "react-native": "npm:react-native-tvos@0.85.3-3",
+    "scheduler": "0.27.0"
   },
   "expo": {
     "install": {

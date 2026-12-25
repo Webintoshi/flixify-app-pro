@@ -1,5 +1,5 @@
 import {runCatalog, titleOrder} from './catalogWork.mjs';
-import {directorySteps, fold, kinds} from './catalog.mjs';
+import {directorySteps, fold, kinds, vodSearchTitle} from './catalog.mjs';
 import {channelCategories, channelCountries, channelSteps, findChannelText} from './liveLineup.mjs';
 
 export const browseKinds = ['live', 'movie', 'series'];
@@ -18,10 +18,10 @@ const searchTitles = new WeakMap();
 const groupCounts = new WeakMap();
 
 function searchTitle(item) {
+  if (item.kind !== 'live') return vodSearchTitle(item);
   let name = searchTitles.get(item);
   if (name === undefined) {
-    name = item.kind === 'live' ? findChannelText(item.title + ' ' + (item.sourceTitle || ''))
-      : fold([item.title, ...(item.alternateTitles || [])].join('\n'));
+    name = findChannelText(item.title + ' ' + (item.sourceTitle || ''));
     searchTitles.set(item, name);
   }
   return name;
