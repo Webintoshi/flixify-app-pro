@@ -56,7 +56,7 @@ export function channels(s, groups, rows) {
   return directoryItems(s, 'live', groups, rows);
 }
 
-function artwork(art) {
+export function artwork(art) {
   return typeof art === 'string' && (/^https:\/\//i.test(art) || art.startsWith(origin + '/')) ? art : '';
 }
 

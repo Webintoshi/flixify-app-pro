@@ -25,7 +25,7 @@ function OptionList({rows, selected, shown, emptyMessage, choose, disabled}) {
     ListEmptyComponent={<Text style={styles.note}>{emptyMessage}</Text>}
     renderItem={({item}) => <TvControl label={item.title} selected={item.id === selected} disabled={disabled}
       preferred={shown && (item.id === selected || selectedIndex < 0 && item.id === rows[0]?.id)}
-      style={focused => [styles.option, (focused || item.id === selected) && styles.activeOption]}
+      style={focused => [styles.option, item.id === selected && styles.activeOption, focused && styles.optionFocus]}
       onPress={() => choose(item.id)}>
       <Text numberOfLines={1} style={styles.optionTitle}>{item.title}</Text>
       {item.id === selected && <Icon name="check" size={18}/>}
@@ -103,16 +103,17 @@ export default function PlayerPanel({
 }
 
 const styles = StyleSheet.create({
-  overlay: {flex: 1, justifyContent: 'flex-end', alignItems: 'flex-end', paddingHorizontal: 26, paddingBottom: 72, paddingTop: 28},
+  overlay: {flex: 1, backgroundColor: '#05061042', justifyContent: 'flex-end', alignItems: 'flex-end', paddingHorizontal: 36, paddingBottom: 28, paddingTop: 28},
   panel: {
-    width: 394, maxWidth: '100%', maxHeight: '100%', gap: 10, padding: 14,
-    backgroundColor: '#171418', borderColor: '#463d47', borderWidth: 1, borderRadius: 14,
+    width: 416, maxWidth: '100%', maxHeight: '100%', gap: 12, padding: 18,
+    backgroundColor: '#101119f7', borderColor: '#ffffff29', borderWidth: 1, borderRadius: 14,
   },
   heading: {flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'center'},
   title: {fontSize: 23, color: colors.text, fontWeight: '700', flexShrink: 1},
   list: {maxHeight: 274},
   option: {height: rowHeight, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 9},
-  activeOption: {backgroundColor: colors.selected},
+  activeOption: {backgroundColor: '#24252d'},
+  optionFocus: {backgroundColor: '#ad1734'},
   optionTitle: {flex: 1, color: colors.text, fontSize: 16, fontWeight: '600'},
   note: {color: colors.muted, fontSize: 14},
   level: {color: colors.text, fontSize: 30, fontWeight: '700'},

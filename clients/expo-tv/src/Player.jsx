@@ -3,6 +3,7 @@ import {ActivityIndicator, AppState, Image, Pressable, StyleSheet, Text, View, u
 import {requireNativeView} from 'expo';
 import {TvControl} from './browseControls';
 import PlayerPanel from './PlayerPanel';
+import PlayerGuide, {LiveInfo} from './PlayerGuide';
 import {beginPlayback, firstData, firstFrame, recovered, startupStages} from './timing';
 
 const icons = {
@@ -49,7 +50,7 @@ const PlayerSurface = React.forwardRef(function PlayerSurface(props, ref) {
 
 function Control({icon, label, onPress, onFocus, preferred, disabled, compact, ...props}) {
   const seconds = icon === 'rewind' || icon === 'forward';
-  const play = icon === 'play' || icon === 'pause';
+  const play = icon === 'play' || icon === 'pause' || icon === 'retry';
   return <TvControl label={label} preferred={preferred} disabled={disabled} focusable={!disabled}
     onPress={onPress} onFocus={onFocus}
     style={focused => [styles.control, compact && styles.compact, play && styles.primary, focused && styles.focused]} {...props}>
@@ -89,12 +90,17 @@ function channelFocus(previous, canGoBack, canGoForward) {
 
 export default function Player({
   uri, title, kind, live, audioOnly, expiresAt, measurementId, previousChannel, nextChannel,
+  channels = [], channelIndex = -1, chooseChannel, guideFor, requestGuide, onDisplayed,
   episodes, currentEpisode, chooseEpisode, nextEpisode, options, changeOptions, close,
 }) {
   const compact = useWindowDimensions().width < 740;
+  const channel = live ? channels[channelIndex] : null;
+  const canBrowse = !!channel && !!chooseChannel;
   const surface = useRef(null);
   const [request, setRequest] = useState({selection: measurementId, id: measurementId, attempt: 0, initialPositionMs: 0});
   const lastPosition = useRef(0);
+  const displayed = useRef(null);
+  const trackOperation = useRef(0);
   const lastControl = useRef('play');
   const timer = useRef(null);
   const suppressSelectUntil = useRef(0);
@@ -159,10 +165,16 @@ export default function Player({
 
   useTVEventHandler(event => {
     if (panel) return;
-    if (['left', 'right', 'up', 'down', 'longLeft', 'longRight', 'longUp', 'longDown'].includes(event.eventType)) {
+    // Android may emit both ACTION_DOWN and ACTION_UP. Switch once on release.
+    if (Number(event.eventKeyAction) === 0) return;
+    if (canBrowse && status !== 'expired' && (event.eventType === 'down' || event.eventType === 'longDown')) {
       reveal();
-    } else if (Number(event.eventKeyAction) === 0) {
-      return;
+      openPanel('guide');
+    } else if (live && status !== 'expired' && (event.eventType === 'channelUp' || event.eventType === 'channelDown')) {
+      const step = event.eventType === 'channelUp' ? nextChannel : previousChannel;
+      step?.();
+    } else if (['left', 'right', 'up', 'down', 'longLeft', 'longRight', 'longUp', 'longDown'].includes(event.eventType)) {
+      reveal();
     } else if (event.eventType === 'select' && !visible) {
       // The OK press that shows the controls must not activate the restored button.
       suppressSelectUntil.current = performance.now() + 100;
@@ -191,6 +203,7 @@ export default function Player({
   }
 
   async function openPanel(mode) {
+    const operation = ++trackOperation.current;
     setTrackError('');
     setPanel(mode);
     if (mode !== 'audio' && mode !== 'subtitles') return;
@@ -199,29 +212,36 @@ export default function Player({
     try {
       const info = await surface.current?.tracks();
       if (!info) throw Error();
-      setTracks(info);
+      if (operation === trackOperation.current) setTracks(info);
     } catch {
-      setTrackError('Yayın parçaları alınamadı. Yeniden dene.');
+      if (operation === trackOperation.current) setTrackError('Yayın parçaları alınamadı. Yeniden dene.');
     } finally {
-      setTracksLoading(false);
+      if (operation === trackOperation.current) setTracksLoading(false);
     }
   }
 
+  useEffect(() => {
+    if (panel === 'guide' && (!canBrowse || status === 'expired')) closePanel();
+  }, [panel, canBrowse, status]);
+
   function closePanel() {
+    trackOperation.current++;
     setPanel(null);
+    setImmersive(false);
     setFocusTarget(lastControl.current);
     setShowTools(true);
   }
 
   async function selectTrack(type, id) {
+    const operation = ++trackOperation.current;
     setTracksLoading(true);
     try {
       if (!await surface.current?.selectTrack(type, id)) throw Error();
-      closePanel();
+      if (operation === trackOperation.current) closePanel();
     } catch {
-      setTrackError('Bu yayın parçası seçilemedi.');
+      if (operation === trackOperation.current) setTrackError('Bu yayın parçası seçilemedi.');
     } finally {
-      setTracksLoading(false);
+      if (operation === trackOperation.current) setTracksLoading(false);
     }
   }
 
@@ -265,19 +285,29 @@ export default function Player({
         measurementId={request.id} initialPositionMs={request.initialPositionMs}
         volume={options.volume} speed={options.speed} fillScreen={options.fillScreen}
         onPlaybackState={current(event => setStatus(event.state))}
-        onFirstData={current(() => firstData(request.id))} onFirstFrame={current(() => firstFrame(request.id))}
+        onFirstData={current(() => firstData(request.id))}
+        onFirstFrame={current(() => {
+          if (displayed.current === request.id) return;
+          displayed.current = request.id;
+          firstFrame(request.id);
+          onDisplayed?.();
+        })}
         onStartup={current(event => startupStages(request.id, event))}
         onRecovered={current(event => recovered(request.id, event.elapsedMs))} onProgress={current(reportProgress)}/>
     </SurfaceBoundary>
-    {!visible && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
+    {!visible && !panel && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
       hasTVPreferredFocus focusable style={StyleSheet.absoluteFill} onPress={reveal}/>}
-    {visible && <>
-      <View pointerEvents="none" style={styles.shadeArea}>
-        <Image source={shade} accessible={false} resizeMode="stretch" style={styles.shade}/>
-      </View>
-      <View pointerEvents="none" style={styles.top}>
-        <Text numberOfLines={2} style={styles.title}>{title}</Text>
-        {live && <View style={styles.liveFlag}><View style={styles.liveDot}/><Text style={styles.liveText}>Canlı</Text></View>}
+    {visible && !panel && <>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Image source={shade} accessible={false} resizeMode="stretch" style={styles.topShade}/>
+        <Image source={shade} accessible={false} resizeMode="stretch" style={[styles.shade, live && styles.liveShade]}/>
+        {live
+          ? <LiveInfo channel={channel} title={title} guide={channel && guideFor?.(channel)}
+              canBrowse={canBrowse && status !== 'expired'} paused={paused}/>
+          : <View style={styles.top}>
+              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}</Text>
+              <Text numberOfLines={2} style={styles.title}>{title}</Text>
+            </View>}
       </View>
       <View style={styles.bottom}>
         {!live && progress.durationMs > 0 && <Timeline progress={progress}/>}
@@ -310,7 +340,10 @@ export default function Player({
       {(waiting || buffering) && <ActivityIndicator color="#f6f6f8"/>}
       <Text accessibilityLiveRegion="polite" style={styles.message}>{status === 'opening' ? title + ' açılıyor…' : messages[status]}</Text>
     </View>}
-    {panel && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
+    {panel === 'guide' && canBrowse && status !== 'expired' && <PlayerGuide
+      channels={channels} channelIndex={channelIndex} chooseChannel={chooseChannel}
+      guideFor={guideFor} requestGuide={requestGuide} close={closePanel}/>}
+    {panel && panel !== 'guide' && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
       tracks={tracks} selectTrack={selectTrack} tracksLoading={tracksLoading} trackError={trackError}
       episodes={episodes} currentEpisode={currentEpisode} live={live}
       chooseEpisode={item => { closePanel(); chooseEpisode(item); }}/>}
@@ -320,27 +353,26 @@ export default function Player({
 const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#000'},
   surface: StyleSheet.absoluteFill,
-  top: {position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 22, paddingHorizontal: 26, paddingBottom: 24, flexDirection: 'row', alignItems: 'center', gap: 12},
-  title: {flexShrink: 1, color: '#fff', fontSize: 25, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 8, textShadowOffset: {width: 0, height: 2}},
-  liveFlag: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: '#17151c', borderRadius: 12},
-  liveDot: {width: 7, height: 7, borderRadius: 4, backgroundColor: '#ff5268'},
-  liveText: {color: '#fff', fontSize: 13, fontWeight: '600'},
+  top: {position: 'absolute', top: 27, left: 36, right: 36, gap: 5},
+  eyebrow: {fontSize: 12, fontWeight: '800', letterSpacing: 2, color: '#fff'},
+  title: {color: '#fff', fontSize: 27, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 6},
   messageArea: {...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', gap: 10},
   message: {color: '#faf6fa', fontSize: 17, backgroundColor: 'rgba(16,12,17,0.76)', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8},
-  bottom: {position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 29, paddingBottom: 14, paddingHorizontal: 26, gap: 8},
-  shade: {width: '100%', height: '100%'},
-  shadeArea: {position: 'absolute', left: 0, right: 0, bottom: 0, height: 122},
-  controls: {flexDirection: 'row', alignItems: 'center', gap: 4},
-  control: {width: 44, height: 43, borderRadius: 9, alignItems: 'center', justifyContent: 'center'},
-  compact: {width: 35, height: 40},
-  primary: {width: 50},
-  focused: {backgroundColor: '#fbf7fc'},
-  icon: {width: 25, height: 25},
-  playIcon: {width: 30, height: 30},
+  bottom: {position: 'absolute', left: 0, right: 0, bottom: 21, paddingHorizontal: 36, gap: 14},
+  shade: {position: 'absolute', bottom: 0, width: '100%', height: 189},
+  liveShade: {height: 265},
+  topShade: {position: 'absolute', top: 0, width: '100%', height: 165, transform: [{rotate: '180deg'}]},
+  controls: {flexDirection: 'row', alignItems: 'center', gap: 7},
+  control: {width: 42, height: 42, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff13'},
+  compact: {width: 34, height: 36},
+  primary: {width: 46, height: 46, backgroundColor: '#df183c'},
+  focused: {backgroundColor: '#fff'},
+  icon: {width: 22, height: 22},
+  playIcon: {width: 25, height: 25},
   seconds: {position: 'absolute', fontSize: 8, fontWeight: '800', fontVariant: ['tabular-nums']},
-  controlLabel: {flex: 1, marginHorizontal: 5, color: '#e7dfe8', fontSize: 14, textShadowColor: '#000', textShadowRadius: 4},
+  controlLabel: {flex: 1, marginHorizontal: 9, color: '#fff', fontSize: 15, fontWeight: '500', textShadowColor: '#000', textShadowRadius: 4},
   timeline: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  time: {color: '#efe9f0', fontSize: 13, fontVariant: ['tabular-nums']},
-  track: {flex: 1, height: 4, backgroundColor: 'rgba(244,239,245,0.35)', borderRadius: 2, overflow: 'hidden'},
-  fill: {height: '100%', backgroundColor: '#ff5268'},
+  time: {color: '#fff', fontSize: 14, fontVariant: ['tabular-nums']},
+  track: {flex: 1, height: 4, backgroundColor: '#ffffff55', borderRadius: 2, overflow: 'hidden'},
+  fill: {height: '100%', backgroundColor: '#fa2547'},
 });

@@ -8,6 +8,7 @@
     "test": "node --test src/*.test.mjs"
   },
   "dependencies": {
+    "base64-js": "1.5.1",
     "expo": "56.0.21",
     "expo-crypto": "~56.0.5",
     "expo-secure-store": "~56.0.4",

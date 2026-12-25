@@ -1,7 +1,7 @@
 import React, {memo, useState} from 'react';
-import {FlatList, Image, StyleSheet, Text, TVFocusGuideView, View} from 'react-native';
+import {Image, StyleSheet, Text, TVFocusGuideView, View} from 'react-native';
 import {Action, Icon, TvControl, colors} from './browseControls';
-import {channelLabel, countryLabel, formatCount, groupLabel, itemKey, mediaLabel} from './browseCatalog.mjs';
+import {channelLabel, countryLabel, formatCount, itemKey, mediaLabel} from './browseCatalog.mjs';
 import {markLibrary} from './timing';
 
 export const destinations = {
@@ -9,27 +9,29 @@ export const destinations = {
   series: ['Diziler', 'series'], favorites: ['Favoriler', 'heart'], account: ['Hesabım', 'account'],
 };
 
-export function Rail({screen, width, compact, packageTitle, navigate, search, controls, initial}) {
-  const link = (id, subtitle) => {
-    const [title, icon] = destinations[id];
+export function Rail({screen, compact, packageTitle, navigate, search, controls, initial, expanded}) {
+  function link(id, title, icon, subtitle) {
     const control = controls('rail:' + id);
-    return <Action key={id} variant="rail" title={title} icon={icon} subtitle={subtitle} selected={screen === id}
-      {...control} preferred={initial && id === 'home' || control.preferred}
-      style={compact && styles.compactLink} onPress={() => navigate(id)}/>;
-  };
-  return <TVFocusGuideView autoFocus style={[styles.rail, compact && styles.compactRail, {width}]}>
-    <Image accessibilityLabel="Flixify Pro" source={require('../assets/flixify_logo.png')} resizeMode="contain"
-      style={[styles.logo, compact && styles.compactLogo]}/>
-    <Action title="Ara" icon="search" variant="field" style={[styles.railSearch, compact && styles.compactSearch]}
-      {...controls('rail:search')} onPress={search}/>
-    <View style={styles.railLinks}>{['home', 'live', 'movie', 'series'].map(id => link(id))}</View>
-    <View style={styles.divider}/>
-    {link('favorites')}
-    <View style={styles.railBottom}>
-      <View style={styles.divider}/>
-      {link('account', packageTitle)}
-    </View>
-  </TVFocusGuideView>;
+    return <TvControl key={id} label={title} selected={screen === id} {...control}
+      preferred={(initial && id === 'home') || control.preferred}
+      onPress={id === 'search' ? search : () => navigate(id)}
+      style={[styles.navItem, compact && styles.shortItem]} focusStyle={styles.navFocus}>
+      {focused => <>
+        {screen === id && <View style={styles.navMark}/>}
+        <Icon name={icon} size={20} color={screen === id ? '#ff3456' : focused ? '#fff' : '#babcc7'}/>
+        {expanded && <View style={styles.navLabel}>
+          <Text numberOfLines={1} style={[styles.navText, (focused || screen === id) && styles.navBright]}>{title}</Text>
+          {!!subtitle && <Text numberOfLines={1} style={styles.navMeta}>{subtitle}</Text>}
+        </View>}
+      </>}
+    </TvControl>;
+  }
+  return <View style={styles.railSlot}>
+    <TVFocusGuideView autoFocus trapFocusLeft style={[styles.rail, expanded && styles.expanded]}>
+      {link('search', 'Ara', 'search')}
+      {Object.entries(destinations).map(([id, [title, icon]]) => link(id, title, icon, id === 'account' ? packageTitle : null))}
+    </TVFocusGuideView>
+  </View>;
 }
 
 export function BrowseHeader({screen, count, query, prompt, category, country, search, openCategories, openCountries, refresh, controls}) {
@@ -71,37 +73,6 @@ function FavoriteButton({item, favorite, small, ...props}) {
     variant={small ? 'quiet' : 'round'} style={styles.iconButton} selected={favorite} {...props}/>;
 }
 
-export function Spotlight({items, index, select, open, details, favorite, canFavorite, toggleFavorite, controls}) {
-  if (!items.length) return null;
-  const shown = index % items.length;
-  const hero = items[shown];
-  const metadata = [mediaLabel(hero), hero.year, groupLabel(hero.category)].filter(Boolean).join('  ·  ');
-  return <View style={styles.spotlight}>
-    <MediaImage uri={hero.backdrop || hero.art} style={hero.backdrop ? StyleSheet.absoluteFill : styles.spotlightPoster}/>
-    <Image source={require('../assets/browse/spotlight-shade.png')} accessible={false} resizeMode="stretch" style={StyleSheet.absoluteFill}/>
-    <View style={styles.spotlightBody}>
-      <Text numberOfLines={1} style={styles.spotlightMeta}>{metadata}</Text>
-      <Text numberOfLines={2} style={styles.spotlightTitle}>{hero.title}</Text>
-      {!!hero.description && <Text numberOfLines={2} style={styles.spotlightCopy}>{hero.description}</Text>}
-      <View style={styles.spotlightActions}>
-        <Action title="İzle" icon="play" variant="primary" {...controls('spotlight:play')}
-          onPress={() => open(hero, false, 'spotlight:play')}/>
-        <Action title="İncele" variant="quiet" {...controls('spotlight:details')}
-          onPress={() => details(hero, 'spotlight:details')}/>
-        <FavoriteButton item={hero} favorite={favorite(hero)} disabled={!canFavorite(hero)} {...controls('spotlight:favorite')}
-          onPress={() => toggleFavorite(hero)}/>
-      </View>
-    </View>
-    {items.length > 1 && <View style={styles.carousel}>
-      <Action label="Önceki öne çıkan" icon="previous" variant="quiet" style={styles.iconButton} {...controls('spotlight:previous')}
-        onPress={() => select((shown + items.length - 1) % items.length)}/>
-      <Text style={styles.carouselCount}>{shown + 1} / {items.length}</Text>
-      <Action label="Sonraki öne çıkan" icon="next" variant="quiet" style={styles.iconButton} {...controls('spotlight:next')}
-        onPress={() => select((shown + 1) % items.length)}/>
-    </View>}
-  </View>;
-}
-
 export function PosterTile({item, width, open, more, controls, prefix}) {
   const live = item.kind === 'live';
   const key = prefix + ':' + itemKey(item);
@@ -116,17 +87,6 @@ export function PosterTile({item, width, open, more, controls, prefix}) {
       <Action label={item.title + ' seçenekleri'} icon="more" variant="quiet" accent style={styles.more} {...controls(key + ':more')}
         onPress={() => more(item, key + ':more')}/>
     </View>
-  </View>;
-}
-
-export function Shelf({title, rows, width, renderItem}) {
-  if (!rows.length) return null;
-  return <View style={styles.shelf}>
-    <Text accessibilityRole="header" style={styles.shelfTitle}>{title}</Text>
-    <FlatList horizontal data={rows} keyExtractor={itemKey} renderItem={({item}) => renderItem(item, width)}
-      scrollAnimationEnabled={false} removeClippedSubviews={false}
-      windowSize={5} initialNumToRender={8} showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.horizontalList}/>
   </View>;
 }
 
@@ -161,16 +121,17 @@ export function Pager({page, pages, select, jump, controls}) {
 }
 
 const styles = StyleSheet.create({
-  rail: {backgroundColor: colors.rail, borderRightWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingTop: 25, paddingBottom: 15, gap: 6},
-  logo: {width: '100%', height: 40, marginBottom: 11},
-  railSearch: {marginBottom: 9, minHeight: 41},
-  railLinks: {gap: 3},
-  divider: {height: 1, marginHorizontal: 4, marginVertical: 7, backgroundColor: colors.border},
-  railBottom: {marginTop: 'auto', gap: 2},
-  compactRail: {paddingTop: 10, paddingBottom: 8, gap: 3},
-  compactLogo: {height: 30, marginBottom: 3},
-  compactSearch: {minHeight: 34, marginBottom: 4},
-  compactLink: {minHeight: 35},
+  railSlot: {width:58,zIndex:5},
+  rail: {position:'absolute',left:0,top:0,bottom:0,width:58,justifyContent:'center',paddingHorizontal:7,gap:7,backgroundColor:'#090a0e'},
+  expanded: {width:198,backgroundColor:'#0d0e14fa',borderRightWidth:1,borderColor:'#ffffff15'},
+  navItem: {height:46,flexDirection:'row',alignItems:'center',paddingHorizontal:10,gap:13,borderRadius:10},
+  shortItem: {height:36},
+  navFocus: {backgroundColor:'#282931',borderColor:'#ffffffb8'},
+  navMark: {position:'absolute',left:0,width:3,height:18,backgroundColor:'#fa2547',borderRadius:3},
+  navLabel: {flex:1},
+  navText: {color:'#c7c9d2',fontSize:16,fontWeight:'600'},
+  navBright: {color:'white'},
+  navMeta: {color:'#bbbec9',fontSize:11,marginTop:2},
   header: {flexDirection: 'row', minHeight: 51, alignItems: 'center', justifyContent: 'space-between', gap: 12},
   heading: {minWidth: 110, flexShrink: 1},
   title: {fontSize: 33, fontWeight: '700', letterSpacing: -0.75, color: colors.text},
@@ -180,18 +141,6 @@ const styles = StyleSheet.create({
   selector: {maxWidth: 161, flexShrink: 1},
   iconButton: {minWidth: 36, paddingHorizontal: 6, justifyContent: 'center'},
   status: {fontSize: 15, color: colors.muted, paddingVertical: 5},
-  spotlight: {position: 'relative', minHeight: 212, backgroundColor: '#191516', borderRadius: 13, overflow: 'hidden', justifyContent: 'center'},
-  spotlightPoster: {position: 'absolute', right: 0, width: '52%', top: 0, bottom: 0},
-  spotlightBody: {padding: 20, width: '68%', gap: 8},
-  spotlightMeta: {color: '#d3c5c8', fontSize: 13, fontWeight: '600'},
-  spotlightTitle: {color: colors.text, fontFamily: 'serif', fontSize: 38, fontWeight: '700', lineHeight: 42, letterSpacing: -0.7},
-  spotlightCopy: {color: '#e9dfe2', fontSize: 15, lineHeight: 21},
-  spotlightActions: {flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 6},
-  carousel: {position: 'absolute', right: 13, bottom: 13, flexDirection: 'row', backgroundColor: 'rgba(15,13,15,0.83)', borderRadius: 20, alignItems: 'center'},
-  carouselCount: {color: colors.text, fontSize: 13, fontWeight: '600'},
-  shelf: {gap: 7},
-  shelfTitle: {color: colors.text, fontWeight: '700', fontSize: 23, letterSpacing: -0.35},
-  horizontalList: {gap: 8},
   poster: {gap: 5, padding: 2, borderRadius: 9},
   posterFocused: {backgroundColor: colors.selected},
   posterImage: {aspectRatio: 2 / 3, borderRadius: 6, backgroundColor: colors.panel, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'},

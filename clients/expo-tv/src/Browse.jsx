@@ -7,13 +7,17 @@ import {
   queryMatcher, matchingFavoriteIds, pageForIndex, shelf, slicePage, spotlights,
 } from './browseCatalog.mjs';
 import {Action, ChoiceDialog, EntryDialog, ItemDialog, colors} from './browseControls';
-import {BrowseHeader, ChannelRow, Pager, PosterTile, Rail, Shelf, Spotlight, Status, destinations} from './browsePresentation';
+import {BrowseHeader, ChannelRow, Pager, PosterTile, Rail, Status, destinations} from './browsePresentation';
 import useBrowseCatalog from './useBrowseCatalog';
 import useFavorites from './useFavorites';
 import {Title, Copy, Button} from './ui';
 import {beginPlayback} from './timing';
 import Player, {initialPlayerOptions} from './Player';
 import Account from './Account';
+import TvHome from './TvHome';
+import TvLive from './TvLive';
+import useProgramGuide from './useProgramGuide';
+import {homeWindow, recentLineup} from './programGuide.mjs';
 
 const empty = [];
 const previews = ['preview:movie', 'preview:series', 'live'];
@@ -65,7 +69,7 @@ function EpisodeList({parts, lastId, start, back}) {
 
 export default function Browse({source, logout, recheck, loadAccount, requestFavorites}) {
   const {width, height} = useWindowDimensions();
-  const railWidth = width >= 850 ? 173 : 151;
+  const railWidth = 58;
   const gutter = width >= 850 ? 22 : 15;
   const availableWidth = width - railWidth - gutter * 2;
   const posterColumns = Math.max(3, Math.min(7, Math.floor((availableWidth + 9) / 109)));
@@ -75,7 +79,10 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const [channelCategory, setChannelCategory] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [featuredIndex, setFeaturedIndex] = useState(0);
+  const [railOpen, setRailOpen] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const [homeAnchor, setHomeAnchor] = useState('');
+  const [recentIds, setRecentIds] = useState([]);
   const [revision, reload] = useState(0);
   const [packageTitle, setPackageTitle] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -185,15 +192,17 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
 
   const movieShelf = useMemo(() => shelf('movie', values['preview:movie']?.rows ?? values.movie?.rows ?? empty), [values]);
   const seriesShelf = useMemo(() => shelf('series', values['preview:series']?.rows ?? values.series?.rows ?? empty), [values]);
-  const homeChannels = useMemo(() => channels.slice(0, 14), [channels]);
+  const homeChannels = useMemo(() => homeWindow(channels, homeAnchor), [channels, homeAnchor]);
+  const recentChannels = useMemo(() => recentLineup(channels, recentIds), [channels, recentIds]);
+  const {guideFor, requestGuide} = useProgramGuide(source, channels, playing?.live ? playing.id : null);
+  const liveHub = live && !grid && !query && rows.length > 0;
   const featured = useMemo(() => spotlights(movieShelf.rows, seriesShelf.rows), [movieShelf, seriesShelf]);
   const channelGrid = live || rows.length > 0 && rows.every(item => item.kind === 'live');
   const columns = channelGrid ? (availableWidth >= 630 ? 3 : 2) : posterColumns;
   const gap = channelGrid ? 12 : 9;
   const cellWidth = Math.floor((availableWidth - gap * (columns - 1)) / columns);
-  const shelfWidth = Math.floor((availableWidth - 9 * (posterColumns - 1)) / posterColumns);
   const prefix = showHome ? 'home' : screen;
-  const channelRows = useMemo(() => showHome ? homeChannels : rows.filter(item => item.kind === 'live'), [showHome, homeChannels, rows]);
+  const channelRows = useMemo(() => showHome ? channels : rows.filter(item => item.kind === 'live'), [showHome, channels, rows]);
   const channelIndex = playing?.live ? channelRows.findIndex(item => item.id === playing.id) : -1;
   const playingEpisodes = playing?.kind === 'episode' ? parts : empty;
   const episodeIndex = playingEpisodes.findIndex(item => item.id === playing?.id);
@@ -201,6 +210,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const focusedDetail = detail && summary?.key === itemKey(detail) ? summary : null;
 
   function focus(id) {
+    setRailOpen(id.startsWith('rail:') && !initialFocus.current);
     initialFocus.current = false;
     if (restore === id) setRestore(null);
     cue.current?.focus(id).catch(() => {});
@@ -210,14 +220,25 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const canFavorite = () => favorites.ready;
 
   function navigate(next) {
-    if (next === screen && !query && !category) return;
+    if (next === screen && !query && !category && !grid) {
+      if (showHome && featured.length) setRestore('spotlight:play');
+      else if (liveHub) setRestore('live:' + itemKey(rows[0]));
+      return;
+    }
+    setGrid(false);
+    setRailOpen(false);
+    if (next === 'home') setHomeAnchor('');
     setScreen(next);
     setQuery('');
     setCategory('');
     setPage(1);
-    setRestore('rail:' + next);
+    setRestore(next === 'live' ? 'live:first' : 'rail:' + next);
     if (next === 'favorites') favorites.reload();
   }
+
+  useEffect(() => {
+    if (liveHub && restore === 'live:first') setRestore('live:' + itemKey(rows[0]));
+  }, [liveHub, restore, rows]);
 
   function closeDialog() {
     setDialog(null);
@@ -235,6 +256,13 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       setRestore(returnTo.current);
       return true;
     }
+    if (live && (grid || query)) {
+      setGrid(false);
+      setQuery('');
+      setPage(1);
+      setRestore('live:first');
+      return true;
+    }
     if (!home || query || category) {
       navigate('home');
       return true;
@@ -244,7 +272,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', back);
     return () => listener.remove();
-  }, [playing, detail, screen, query, category]);
+  }, [playing, detail, screen, query, category, grid]);
 
   function start(item, channelChange = false) {
     try {
@@ -275,7 +303,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   function changeChannel(index) {
     const item = channelRows[index];
     if (!item) return;
-    if (!showHome) setPage(pageForIndex(rows.indexOf(item)));
+    if (showHome) setHomeAnchor(item.id);
+    else setPage(pageForIndex(rows.indexOf(item)));
     if (detail) setDetail(null);
     returnTo.current = prefix + ':' + itemKey(item);
     start(item, true);
@@ -308,36 +337,36 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     open, controls, prefix, more: (item, origin) => setDialog({type: 'item', item, origin}),
   };
   const favoriteActions = {favorite: isFavorite, canFavorite, toggleFavorite: favorites.toggle};
-  const spotlightActions = {...favoriteActions, controls, open, details: (item, origin) => open(item, true, origin)};
+  const showOptions = (item, origin) => open(item, true, origin);
+  const showSearch = () => setDialog({type: 'search', origin: 'search'});
+  const showCategories = () => setDialog({type: 'categories', origin: 'categories'});
+  const showCountries = () => setDialog({type: 'countries', origin: 'countries'});
   const count = showHome || account || (!home && !currentReady) ? undefined
     : live && !query ? channels.length : rows.length;
   const prompt = category ? 'Bu kategoride ara' : prompts[screen];
   const listId = [screen, columns, category, live ? country : '', live ? liveView.selected : '', query, pageView.page].join('|');
   const pager = <Pager {...pageView} select={setPage} controls={controls} jump={() => setDialog({type: 'page', origin: 'jump'})}/>;
-  const showArchive = !showHome && !account;
+  const showArchive = !showHome && !account && !liveHub;
   const categoryRows = categoryPending || categoryFailure ? choices.filter(entry => entry.id) : choices;
 
   return <View style={styles.app}>
     <View style={[styles.shell, (detail || playing) && styles.hidden]}>
-      <Rail screen={screen} width={railWidth} compact={height < 470} packageTitle={packageTitle} controls={controls} initial={initialFocus.current}
+      <Rail screen={screen} expanded={railOpen} compact={height < 470} packageTitle={packageTitle} controls={controls} initial={initialFocus.current}
         navigate={navigate} search={() => setDialog({type: 'search', global: true, origin: 'rail:search'})}/>
-      <TVFocusGuideView autoFocus style={[styles.main, {paddingHorizontal: gutter}]}>
-        <BrowseHeader screen={screen} count={count} query={query} prompt={prompt} category={categoryTitle}
+      <TVFocusGuideView autoFocus style={[styles.main, !showHome && !liveHub && [styles.archive, {paddingHorizontal:gutter}]]}>
+        {!showHome && !liveHub && <BrowseHeader screen={screen} count={count} query={query} prompt={prompt} category={categoryTitle}
           country={country ? countryLabel(country) : null} controls={controls} refresh={refresh}
-          search={() => setDialog({type: 'search', origin: 'search'})}
-          openCategories={home || vod ? () => setDialog({type: 'categories', origin: 'categories'}) : undefined}
-          openCountries={() => setDialog({type: 'countries', origin: 'countries'})}/>
+          search={showSearch} openCategories={home || vod ? showCategories : undefined} openCountries={showCountries}/>}
         {favorites.writeError && !dialog && <Status>{favorites.writeError}</Status>}
-        {showHome && <ScrollView scrollAnimationEnabled={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.home}>
-          <Spotlight items={featured} index={featuredIndex} select={setFeaturedIndex} {...spotlightActions}/>
-          {[movieShelf, seriesShelf, {title: 'Canlı TV', rows: homeChannels}].map((section, index) =>
-            <Shelf key={index} {...section} width={shelfWidth}
-              renderItem={(item, cardWidth) => <PosterTile item={item} width={cardWidth} {...tileActions}/>}/>
-          )}
-          {previews.some(key => !values[key]) && <Status>İçerikler yükleniyor…</Status>}
-          {previews.some(key => values[key]?.error) && <Status>Bazı içerikler alınamadı. Yenilemeyi dene.</Status>}
-          {previews.every(key => values[key]?.rows?.length === 0) && <Status>Gösterilecek içerik bulunamadı.</Status>}
-        </ScrollView>}
+        {showHome && <TvHome {...tileActions} {...favoriteActions} details={showOptions} featured={featured}
+          movieShelf={movieShelf} seriesShelf={seriesShelf} homeChannels={homeChannels} recentChannels={recentChannels}
+          guideFor={guideFor} requestGuide={requestGuide} refresh={refresh} search={showSearch} openCategories={showCategories}
+          pending={previews.some(key => !values[key])} failed={previews.some(key => values[key]?.error)}/>}
+        {liveHub && <TvLive key={country + '|' + liveView.selected} channels={rows} selected={liveView.selected}
+          pills={liveView.pills} {...tileActions} {...favoriteActions} restore={restore}
+          changeCategory={id => {setChannelCategory(id); setPage(1); setRestore('live:first');}}
+          guideFor={guideFor} requestGuide={requestGuide} search={showSearch} countries={showCountries} refresh={refresh}
+          all={() => {setGrid(true);setPage(1);setRestore('live:' + itemKey(rows[0]));}}/>}
         {account && <Account load={loadAccount} logout={logout}/>}
         {showArchive && <>
           {live && !!liveView.pills.length && <View style={styles.pills}>
@@ -390,6 +419,11 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     </View>}
     {playing && <Player key={playing.live ? 'live' : playing.measurementId} {...playing} close={back}
       options={playerOptions} changeOptions={setPlayerOptions}
+      channels={channelRows} channelIndex={channelIndex} chooseChannel={changeChannel}
+      guideFor={guideFor} requestGuide={requestGuide}
+      onDisplayed={() => {
+        if (playing.live) setRecentIds(ids => [playing.id, ...ids.filter(id => id !== playing.id)].slice(0,8));
+      }}
       episodes={playingEpisodes} currentEpisode={playing.id}
       chooseEpisode={item => { if (item.id !== playing.id) start(item); }}
       nextEpisode={nextEpisode && (() => start(nextEpisode))}
@@ -414,8 +448,8 @@ const styles = StyleSheet.create({
   app: {flex: 1, backgroundColor: colors.background},
   shell: {flex: 1, flexDirection: 'row'},
   hidden: {display: 'none'},
-  main: {flex: 1, paddingTop: 17, gap: 13},
-  home: {gap: 16, paddingBottom: 20},
+  main: {flex: 1},
+  archive: {paddingTop:17, gap:13},
   pills: {height: 38},
   pillList: {gap: 7, alignItems: 'center', paddingRight: 4},
   grid: {gap: 12, paddingBottom: 19},

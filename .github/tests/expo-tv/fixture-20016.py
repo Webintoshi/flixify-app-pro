@@ -2,6 +2,7 @@
 from http.server import ThreadingHTTPServer
 from importlib import import_module
 import os
+import base64
 from pathlib import Path
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -29,6 +30,23 @@ if check_locales:
     catalog.favorites.update({("movie", "139"), ("series", "3")})
 
 
+# Synthetic programme data for the isolated Google TV test, never sent to a provider.
+live_paths = {f"/live/demo/demo/{row['stream_id']}.ts" for row in catalog.base.actions["get_live_streams"]}
+
+
+def schedule(stream):
+    titles = {"2": "Orman Günlüğü", "101": "Büyük Macera", "112": "Günün Hikâyesi", "113": "Doğanın İzinde"}
+    if stream not in titles:
+        return {"epg_listings": []}
+    start = int(time.time()) - 1400
+    programs = []
+    for index, name in enumerate([titles[stream], "Sincapların Planı", "Yeni Bir Gün"]):
+        programs.append({"title": base64.b64encode(name.encode()).decode(),
+                         "start_timestamp": start + index * 3600, "stop_timestamp": start + (index + 1) * 3600,
+                         "cover": catalog.root + ("/live-scene.jpg" if stream == "2" else "/backdrop.jpg")})
+    return {"epg_listings": programs}
+
+
 class Fixture(catalog.Fixture):
     hold_movie = False
 
@@ -53,7 +71,9 @@ class Fixture(catalog.Fixture):
                 if requested != ["4"]:
                     return self.send_error(404)
                 self.log_message("Opened Turkish series variant")
-        if path in ("/live/demo/demo/2.ts", "/live/demo/demo/101.ts"):
+        if path == "/player_api.php" and parse_qs(target.query).get("action") == ["get_short_epg"]:
+            return self.reply(schedule(parse_qs(target.query).get("stream_id", [""])[0]))
+        if path in live_paths:
             self.log_message("Selected fixture channel %s", path.split("/")[-1])
             return self.test_live()
         if path == "/movie/demo/demo/1.mp4":

@@ -60,6 +60,7 @@ jobs:
           "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
           "$ffmpeg_bin" -v error -i clip.mp4 -t 2.5 -c:v copy -map 0:v -f data - | wc -c > partial-bytes
           "$ffmpeg_bin" -v error -ss 12 -i clip.mp4 -frames:v 1 backdrop.jpg
+          "$ffmpeg_bin" -v error -ss 0.8 -i clip.mp4 -frames:v 1 live-scene.jpg
           for index in {0..7}; do
             "$ffmpeg_bin" -v error -ss "$((index * 3 + 2))" -i clip.mp4 -frames:v 1 -vf crop=320:480:240:0 "poster-$index.jpg"
           done
@@ -84,7 +85,7 @@ jobs:
           emulator-boot-timeout: 210
           ram-size: 2048M
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
-          script: TV_CAPTURE_FILTERS=${{ contains(github.event.head_commit.message, '[filters]') }} TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/${{ env.TV_SCREENSHOTS == 'true' && 'capture-tv-pages.sh' || 'verify-playback-recovery.sh' }}
+          script: TV_CAPTURE_FILTERS=${{ contains(github.event.head_commit.message, '[filters]') }} TV_CHECK_PAIRING_AND_FOCUS=1 TV_CHECK_LOCALIZED_CATALOG=1 TV_CHECK_CHANNEL_FOCUS=1 bash .github/tests/expo-tv/${{ contains(github.event.head_commit.message, '[tv-pilot]') && 'pilot.sh' || env.TV_SCREENSHOTS == 'true' && 'capture-tv-pages.sh' || 'verify-playback-recovery.sh' }}
       - name: Retry an emulator connection failure
         id: tv_retry
         if: steps.tv_run.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
