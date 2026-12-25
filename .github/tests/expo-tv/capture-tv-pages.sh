@@ -72,7 +72,7 @@ nav_dialog() {
     nav_photo "$2" "$3" || true
     case "$1" in
       'Test bilgisi') nav_tap 'OK' || press CENTER ;;
-      'Çıkış yap') nav_tap 'Vazgeç' ;;
+      'Çıkış yap') nav_tap 'VAZGEÇ' ;;
       *) nav_back ;;
     esac
   fi

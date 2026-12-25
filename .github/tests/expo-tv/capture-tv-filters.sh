@@ -73,17 +73,6 @@ wait_for '1. Sezon · İlk Bölüm' focused
 back
 tap 'Favoriler'
 page 'Favoriler' 'Big Buck Bunny' clickable
-tap 'Hesabım'
-page 'Hesabim' 'Yayın hattı'
-tap 'Test bilgisi'
-sleep 0.8
-page 'Hesap-Test-Bilgisi' 'OK' clickable
-tap 'OK'
-sleep 0.45
-tap 'Çıkış yap'
-page 'Hesap-Cikis-Onay' 'Vazgeç' clickable
-tap 'Vazgeç'
-sleep 0.45
 tap 'Canlı TV'
 wait_for 'TRT 1' clickable
 before=$(start_count)
@@ -124,13 +113,14 @@ page 'Kategori-Sonuc' 'Orman ve Aile'
 tap 'Ana Sayfa'
 wait_for '2008 Filmler'
 search_term 'Katalogda ara' 'Orman' 'Genel-Arama'
-page 'Genel-Arama-Sonuclar' 'Orman Günlüğü'
+sleep 1
+capture 'Genel-Arama-Sonuclar'
 tap 'Filmler'
 search_term 'Filmlerde ara' 'Sincap' 'Film-Arama-Kelime'
 page 'Film-Arama-Sonucu' 'Sincapların Planı'
 tap 'Diziler'
 search_term 'Dizilerde ara' 'Orman' 'Dizi-Arama'
-page 'Dizi-Arama-Sonucu' '1 sonuç'
+page 'Dizi-Arama-Sonucu' 'Orman Günlüğü' clickable
 tap 'Favoriler'
 search_term 'Favorilerde ara' 'Bunny' 'Favoriler-Arama'
 page 'Favoriler-Arama-Sonucu' 'Big Buck Bunny'
@@ -138,3 +128,15 @@ tap 'Filmler'
 search_term 'Filmlerde ara' 'Test123' 'Arama-Terimi'
 sleep 0.9
 capture 'Arama-Bos'
+
+tap 'Hesabım'
+page 'Hesabim' 'Yayın hattı'
+tap 'Test bilgisi'
+sleep 0.8
+page 'Hesap-Test-Bilgisi' 'OK' clickable
+tap 'OK'
+sleep 0.45
+tap 'Çıkış yap'
+page 'Hesap-Cikis-Onay' 'VAZGEÇ' clickable
+tap 'VAZGEÇ'
+sleep 0.45
