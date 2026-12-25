@@ -19,11 +19,11 @@ import org.videolan.libvlc.util.VLCVideoLayout
 @UnstableApi
 class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
-  val onPlaybackState by EventDispatcher<Map<String, String>>()
-  val onFirstData by EventDispatcher<Unit>()
-  val onFirstFrame by EventDispatcher<Unit>()
+  val onPlaybackState by EventDispatcher<Map<String, Any>>()
+  val onFirstData by EventDispatcher<Map<String, Any>>()
+  val onFirstFrame by EventDispatcher<Map<String, Any>>()
   val onStartup by EventDispatcher<Map<String, Any>>()
-  val onRecovered by EventDispatcher<Map<String, Long>>()
+  val onRecovered by EventDispatcher<Map<String, Any>>()
   val onProgress by EventDispatcher<Map<String, Any>>()
   private val container = FrameLayout(context)
   private val vlcSurface = VLCVideoLayout(context).apply { visibility = View.GONE }
@@ -36,31 +36,35 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
     override fun onState(state: String) {
       val visibleState = if (recoveringSince != null && state == "opening") "reconnecting" else state
       if (visibleState == "error" || visibleState == "expired" || visibleState == "ended") recoveringSince = null
-      keepScreenOn = visibleState in setOf("opening", "playing", "reconnecting")
-      onPlaybackState(mapOf("state" to visibleState))
+      keepScreenOn = visibleState in setOf("opening", "playing", "reconnecting", "buffering")
+      onPlaybackState(mapOf("state" to visibleState, "measurementId" to activeMeasurement))
     }
 
-    override fun onFirstData() { this@FlixifyVlcView.onFirstData(Unit) }
+    override fun onFirstData() { this@FlixifyVlcView.onFirstData(mapOf("measurementId" to activeMeasurement)) }
     override fun onFirstFrame() {
       recoveringSince?.let { onRecovered(SystemClock.elapsedRealtime() - it) }
       recoveringSince = null
-      this@FlixifyVlcView.onFirstFrame(Unit)
+      this@FlixifyVlcView.onFirstFrame(mapOf("measurementId" to activeMeasurement))
     }
     override fun onStartup(stages: Map<String, Any>) {
-      this@FlixifyVlcView.onStartup(stages)
+      this@FlixifyVlcView.onStartup(stages + ("measurementId" to activeMeasurement))
     }
     override fun onRecovered(elapsedMs: Long) {
       Log.i("FlixifyVlc", "live-recovered elapsedMs=$elapsedMs")
-      this@FlixifyVlcView.onRecovered(mapOf("elapsedMs" to elapsedMs))
+      this@FlixifyVlcView.onRecovered(mapOf("elapsedMs" to elapsedMs, "measurementId" to activeMeasurement))
     }
     override fun onProgress(positionMs: Long, durationMs: Long, seekable: Boolean) {
-      this@FlixifyVlcView.onProgress(mapOf("positionMs" to positionMs, "durationMs" to durationMs, "seekable" to seekable))
+      this@FlixifyVlcView.onProgress(mapOf("positionMs" to positionMs, "durationMs" to durationMs,
+        "seekable" to seekable, "measurementId" to activeMeasurement))
     }
   }
   private val vlc = VlcPlayback(context, vlcSurface, events)
   private val media3 = Media3Playback(context, media3Surface, events, ::startVlcFallback)
 
   var streamUri = ""
+  var measurementId = 0.0
+  var initialPositionMs = 0L
+  private var activeMeasurement = 0.0
   var expiresAt = 0L
   var paused = false
   var audioOnly = false
@@ -91,24 +95,35 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
     vlc.configure(volume, speed, fillScreen)
     media3.configure(volume, speed, fillScreen)
     val uri = Uri.parse(streamUri)
-    if (uri == attachedUri) {
+    if (uri == attachedUri && measurementId == activeMeasurement) {
       if (media3Active) media3.setPaused(paused) else vlc.setPaused(paused)
       return
     }
-    stop()
     val segments = uri.pathSegments
+    activeMeasurement = measurementId
     if (uri.scheme != "http" || uri.host != "tv.flixify.vip" || uri.port != 8080 ||
         uri.userInfo != null || uri.query != null || uri.fragment != null ||
         segments.size != 4 || segments.first() !in setOf("movie", "live", "series")) {
+      stop()
       events.onState("error")
       return
     }
-    attachedUri = uri
     val live = segments.first() == "live"
-    media3Active = !audioOnly && Media3Playback.supports(uri)
+    val useMedia3 = !audioOnly && Media3Playback.supports(uri)
+    val previous = attachedUri?.pathSegments
+    if (live && useMedia3 && media3Active && previous?.take(3) == segments.take(3) &&
+        media3.canSwitchChannel() && validSurface()) {
+      ticket++
+      attachedUri = uri
+      media3.open(uri, true, expiresAt, paused, SystemClock.elapsedRealtime(), 0L)
+      return
+    }
+    stop()
+    attachedUri = uri
+    media3Active = useMedia3
     showActiveSurface()
     if (!media3Active) {
-      vlc.open(uri, live, audioOnly, expiresAt, paused)
+      vlc.open(uri, live, audioOnly, expiresAt, paused, initialPositionMs)
       return
     }
     val requestedAt = SystemClock.elapsedRealtime()
@@ -118,15 +133,18 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
     }
   }
 
+  private fun validSurface(): Boolean {
+    val surface = media3Surface.videoSurfaceView as? SurfaceView
+    return surface != null && surface.width > 0 && surface.height > 0 && surface.holder.surface.isValid
+  }
+
   private fun openWhenSurfaceReady(uri: Uri, live: Boolean, requestedAt: Long, currentTicket: Int) {
     if (currentTicket != ticket || !media3Active || !isAttachedToWindow) return
-    val surface = media3Surface.videoSurfaceView as? SurfaceView
-    val ready = surface != null && surface.width > 0 && surface.height > 0 && surface.holder.surface.isValid
-    if (ready) {
+    if (validSurface()) {
       Log.i("FlixifyVlc", "Video surface ready after ${SystemClock.elapsedRealtime() - requestedAt} ms")
-      media3.open(uri, live, expiresAt, paused, requestedAt)
+      media3.open(uri, live, expiresAt, paused, requestedAt, initialPositionMs)
     } else if (SystemClock.elapsedRealtime() - requestedAt >= 1_500L) {
-      Log.w("FlixifyVlc", "Media3 video surface unavailable width=${surface?.width} height=${surface?.height}")
+      Log.w("FlixifyVlc", "Media3 video surface unavailable")
       startVlcFallback(null)
     } else {
       container.postOnAnimation { openWhenSurfaceReady(uri, live, requestedAt, currentTicket) }
@@ -139,7 +157,7 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
     media3Active = false
     recoveringSince = stalledAt
     showActiveSurface()
-    vlc.open(uri, uri.pathSegments.first() == "live", audioOnly, expiresAt, paused)
+    vlc.open(uri, uri.pathSegments.first() == "live", audioOnly, expiresAt, paused, initialPositionMs)
   }
 
   private fun showActiveSurface() {

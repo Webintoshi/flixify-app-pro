@@ -42,7 +42,9 @@ internal class Media3Playback(
     private const val TAG = "FlixifyVlc"
     private const val OPEN_TIMEOUT_MS = 14_000L
     private const val FIRST_FRAME_TIMEOUT_MS = 4_500L
-    private const val LIVE_STALL_TIMEOUT_MS = 8_000L
+    private const val LIVE_STALL_TIMEOUT_MS = 2_500L
+    private const val VOD_STALL_TIMEOUT_MS = 8_000L
+    private const val STABLE_WINDOW_MS = 25_000L
     private const val TRACK_INDEX_FACTOR = 1_000
     private val isEmulator = Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish")
     private val softwareVideoOnEmulator = MediaCodecSelector { mimeType, secure, tunneling ->
@@ -67,7 +69,7 @@ internal class Media3Playback(
     }
   }
 
-  private class Session(val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
+  private class Session(val media: MediaItem, val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
     val firstDataAt = AtomicLong(-1L)
     val lastFrameAt = AtomicLong(requestedAt)
     var openAt = -1L
@@ -75,37 +77,53 @@ internal class Media3Playback(
     var hasFrame = false
     var startBudgetAt = requestedAt
     var reportedAt = 0L
+    var recoveryAt: Long? = null
+    var resumedAt: Long? = null
+    var watchFrom = requestedAt
+    var seekable = false
+    var positionMs = 0L
   }
 
   private val clock = Handler(Looper.getMainLooper())
   private var player: ExoPlayer? = null
   private var session: Session? = null
+  private var callbacks: Player.Listener? = null
   private var lastState: String? = null
   private var volume = 1f
   private var speed = 1f
 
-  fun open(uri: Uri, live: Boolean, expiresAt: Long, paused: Boolean, requestedAt: Long) {
-    close()
+  fun canSwitchChannel() = player != null && session?.live == true
+
+  fun open(uri: Uri, live: Boolean, expiresAt: Long, paused: Boolean, requestedAt: Long, initialPositionMs: Long) {
+    val reused = player?.takeIf { live && canSwitchChannel() }
+    if (reused == null) close() else {
+      detachSession()
+      reused.stop()
+      reused.clearMediaItems()
+      reused.trackSelectionParameters = reused.trackSelectionParameters.buildUpon()
+        .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+      Log.i(TAG, "Switching channel on existing Media3 player")
+    }
     if (expiresAt <= System.currentTimeMillis()) {
+      close()
       state("expired")
       return
     }
     // An HTTP exception can contain the temporary playback URI.
     androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
-    val source = Session(live, expiresAt, requestedAt)
+    val item = MediaItem.Builder().setUri(uri)
+    if (uri.lastPathSegment?.endsWith(".m3u8", ignoreCase = true) == true) {
+      item.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
+    val source = Session(item.build(), live, expiresAt, requestedAt)
     session = source
-    val http = DefaultHttpDataSource.Factory()
-      .setConnectTimeoutMs(8_000)
-      .setReadTimeoutMs(12_000)
-      .setTransferListener(firstBytes(source))
-    val load = DefaultLoadControl.Builder()
-      .setBufferDurationsMs(2_500, 16_000, if (live) 550 else 350, 1_000)
-      .build()
-    val exo = try {
+    val exo = reused ?: try {
+      val load = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(2_500, 16_000, if (live) 550 else 350, 1_000)
+        .build()
       val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
       if (isEmulator) renderers.setMediaCodecSelector(softwareVideoOnEmulator)
       ExoPlayer.Builder(context, renderers)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(http))
         .setLoadControl(load)
         .build()
     } catch (failure: RuntimeException) {
@@ -114,14 +132,14 @@ internal class Media3Playback(
     }
     player = exo
     view.player = exo
-    exo.addAnalyticsListener(object : AnalyticsListener {
+    if (reused == null) exo.addAnalyticsListener(object : AnalyticsListener {
       override fun onVideoDecoderInitialized(
         eventTime: AnalyticsListener.EventTime,
         decoderName: String,
         initializedTimestampMs: Long,
         initializationDurationMs: Long
       ) {
-        if (session === source) Log.i(TAG, "Media3 video decoder=$decoderName")
+        if (player === exo) Log.i(TAG, "Media3 video decoder=$decoderName")
       }
     })
     exo.setAudioAttributes(
@@ -132,7 +150,8 @@ internal class Media3Playback(
     exo.volume = volume
     exo.setVideoFrameMetadataListener { _, _, _, _ -> source.lastFrameAt.set(SystemClock.elapsedRealtime()) }
     if (!source.live) exo.setPlaybackSpeed(speed)
-    exo.addListener(object : Player.Listener {
+    source.positionMs = if (live) 0L else initialPositionMs
+    val events = object : Player.Listener {
       override fun onTracksChanged(tracks: Tracks) {
         if (session === source && source.trackAt < 0 &&
           tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }) {
@@ -141,8 +160,19 @@ internal class Media3Playback(
       }
 
       override fun onRenderedFirstFrame() {
-        if (session !== source || source.hasFrame) return
+        if (session !== source) return
         val now = SystemClock.elapsedRealtime()
+        val since = source.recoveryAt
+        if (since != null) {
+          source.recoveryAt = null
+          source.resumedAt = now
+          source.lastFrameAt.set(now)
+          publishState(exo, source)
+          if (source.live && exo.playWhenReady) listener.onRecovered(now - since)
+          reportProgress(exo, source)
+          return
+        }
+        if (source.hasFrame) return
         source.hasFrame = true
         source.lastFrameAt.set(now)
         publishState(exo, source)
@@ -157,7 +187,7 @@ internal class Media3Playback(
           Log.i(TAG, "Media3 ready bufferedMs=${exo.bufferedPosition}")
         }
         if (playbackState == Player.STATE_ENDED && source.live) {
-          switchToVlc("live-ended", source.lastFrameAt.get().takeIf { source.hasFrame })
+          scheduleRecovery("live-ended")
         } else {
           publishState(exo, source)
         }
@@ -169,25 +199,42 @@ internal class Media3Playback(
 
       override fun onPlayerError(error: PlaybackException) {
         if (session !== source) return
-        if (!source.hasFrame || source.live) {
-          switchToVlc("error-${error.errorCode}", source.lastFrameAt.get().takeIf { source.live && source.hasFrame })
-        } else {
-          close()
-          state("error")
+        val response = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+        when {
+          response?.responseCode == 401 || response?.responseCode == 403 -> fail()
+          source.hasFrame && (source.live || error.cause is java.io.IOException) ->
+            scheduleRecovery("error-${error.errorCode}")
+          !source.hasFrame -> switchToVlc("error-${error.errorCode}")
+          else -> fail()
         }
       }
-    })
-    val media = MediaItem.Builder().setUri(uri)
-    if (uri.lastPathSegment?.endsWith(".m3u8", ignoreCase = true) == true) {
-      media.setMimeType(MimeTypes.APPLICATION_M3U8)
+      private fun scheduleRecovery(reason: String) {
+        // Player calls its error listener just before transitioning to idle.
+        clock.post {
+          if (session === source && exo.playWhenReady) recover(exo, source, reason)
+        }
+      }
     }
-    exo.setMediaItem(media.build())
+    callbacks = events
+    exo.addListener(events)
     exo.playWhenReady = !paused
     source.openAt = SystemClock.elapsedRealtime()
     source.startBudgetAt = source.openAt
     state(if (paused) "paused" else "opening")
+    prepare(exo, source, source.positionMs)
+    if (session === source) clock.post(tick)
+  }
+
+  private fun prepare(exo: ExoPlayer, source: Session, positionMs: Long) {
+    // A new media source restarts live at the current edge, without reusing a stale byte offset.
+    val http = DefaultHttpDataSource.Factory()
+      .setConnectTimeoutMs(8_000)
+      .setReadTimeoutMs(12_000)
+      .setTransferListener(firstBytes(source))
+    val next = DefaultMediaSourceFactory(http).createMediaSource(source.media)
+    if (!source.live && positionMs > 0L) exo.setMediaSource(next, positionMs)
+    else exo.setMediaSource(next)
     exo.prepare()
-    clock.post(tick)
   }
 
   private fun firstBytes(source: Session) = object : TransferListener {
@@ -211,7 +258,9 @@ internal class Media3Playback(
         return
       }
       val now = SystemClock.elapsedRealtime()
-      if (exo.playWhenReady && !source.hasFrame) {
+      val watching = exo.playWhenReady && exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+      if (!watching) source.watchFrom = now
+      if (watching && !source.hasFrame) {
         val firstData = source.firstDataAt.get()
         if (now - source.startBudgetAt >= OPEN_TIMEOUT_MS ||
           firstData >= 0 && now - maxOf(firstData, source.startBudgetAt) >= FIRST_FRAME_TIMEOUT_MS) {
@@ -220,17 +269,57 @@ internal class Media3Playback(
           return
         }
       }
-      val lastFrameAt = source.lastFrameAt.get()
-      if (exo.playWhenReady && source.live && source.hasFrame && now - lastFrameAt >= LIVE_STALL_TIMEOUT_MS) {
-        switchToVlc("live-stall", lastFrameAt)
-        return
+      if (watching && source.hasFrame && exo.playbackState != Player.STATE_ENDED) {
+        val stallMs = now - maxOf(source.watchFrom, source.lastFrameAt.get())
+        if (source.recoveryAt != null) {
+          val deadline = if (source.live) FIRST_FRAME_TIMEOUT_MS else OPEN_TIMEOUT_MS
+          if (now - source.startBudgetAt >= deadline) {
+            if (source.live) switchToVlc("reconnect-timeout", source.recoveryAt) else fail()
+            return
+          }
+        } else if (stallMs >= (if (source.live) LIVE_STALL_TIMEOUT_MS else VOD_STALL_TIMEOUT_MS)) {
+          recover(exo, source, "stall")
+          if (session !== source) return
+        }
       }
-      if (source.hasFrame && now - source.reportedAt >= 750) {
+      if (source.hasFrame && source.recoveryAt == null && now - source.reportedAt >= 750) {
         reportProgress(exo, source)
         source.reportedAt = now
       }
       clock.postDelayed(this, 250)
     }
+  }
+
+  private fun fail() {
+    close()
+    state("error")
+  }
+
+  private fun recover(exo: ExoPlayer, source: Session, reason: String) {
+    if (session !== source || !exo.playWhenReady) return
+    if (source.expiresAt <= System.currentTimeMillis()) {
+      close()
+      state("expired")
+      return
+    }
+    val now = SystemClock.elapsedRealtime()
+    val since = source.recoveryAt ?: maxOf(source.lastFrameAt.get(), source.watchFrom)
+    // A proven stream gets one fresh connection. Don't loop on a broken source.
+    if (!source.hasFrame || source.recoveryAt != null || source.resumedAt?.let { now - it < STABLE_WINDOW_MS } == true) {
+      if (source.live) switchToVlc(reason, since.takeIf { source.hasFrame }) else fail()
+      return
+    }
+    if (!source.live && !source.seekable && !exo.isCurrentMediaItemSeekable) {
+      fail()
+      return
+    }
+    val position = if (source.live) 0L else exo.currentPosition.takeIf { it > 0L } ?: source.positionMs
+    source.recoveryAt = since
+    source.startBudgetAt = now
+    state(if (source.live) "reconnecting" else "buffering")
+    Log.i(TAG, "retry engine=media3 reason=$reason live=${source.live} afterMs=${now - since}")
+    exo.stop()
+    prepare(exo, source, position)
   }
 
   private fun switchToVlc(reason: String, stalledAt: Long? = null) {
@@ -247,16 +336,24 @@ internal class Media3Playback(
     if (shouldPlay) {
       val now = SystemClock.elapsedRealtime()
       source.startBudgetAt = now
-      source.lastFrameAt.set(now)
+      source.watchFrom = now
+      if (source.recoveryAt != null) source.recoveryAt = now
     }
     exo.playWhenReady = shouldPlay
+    if (shouldPlay && (source.live && exo.playbackState == Player.STATE_ENDED ||
+      exo.playbackState == Player.STATE_IDLE && exo.playerError != null)) {
+      recover(exo, source, "resume")
+      return
+    }
     publishState(exo, source)
   }
 
   private fun publishState(exo: ExoPlayer, source: Session) {
     state(when {
-      exo.playbackState == Player.STATE_ENDED -> "ended"
+      exo.playbackState == Player.STATE_ENDED && !source.live -> "ended"
       !exo.playWhenReady -> "paused"
+      source.recoveryAt != null && source.live -> "reconnecting"
+      source.recoveryAt != null || source.hasFrame && exo.playbackState == Player.STATE_BUFFERING -> "buffering"
       source.hasFrame -> "playing"
       else -> "opening"
     })
@@ -284,7 +381,9 @@ internal class Media3Playback(
   private fun reportProgress(exo: ExoPlayer, source: Session) {
     val duration = exo.duration
     if (!source.live && duration > 0) {
-      listener.onProgress(exo.currentPosition.coerceIn(0, duration), duration, exo.isCurrentMediaItemSeekable)
+      source.positionMs = exo.currentPosition.coerceIn(0L, duration)
+      source.seekable = exo.isCurrentMediaItemSeekable
+      listener.onProgress(source.positionMs, duration, source.seekable)
     }
   }
 
@@ -292,6 +391,7 @@ internal class Media3Playback(
     val exo = player ?: return
     if (session?.live != false || !exo.isCurrentMediaItemSeekable) return
     val end = exo.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+    session?.watchFrom = SystemClock.elapsedRealtime()
     exo.seekTo((exo.currentPosition + seconds.coerceIn(-30, 30) * 1_000L).coerceIn(0L, end))
   }
 
@@ -358,10 +458,16 @@ internal class Media3Playback(
     return true
   }
 
-  fun close() {
+  private fun detachSession() {
     session = null
     lastState = null
     clock.removeCallbacks(tick)
+    callbacks?.let { player?.removeListener(it) }
+    callbacks = null
+  }
+
+  fun close() {
+    detachSession()
     val exo = player ?: return
     player = null
     view.player = null

@@ -24,6 +24,7 @@ const icons = {
 };
 const shade = require('../assets/player/shade.png');
 const messages = {
+  buffering: 'Yayın yükleniyor…',
   reconnecting: 'Canlı yayına yeniden bağlanılıyor…',
   error: 'Yayın açılamadı.',
   expired: 'Yayın erişim süresi doldu.',
@@ -81,19 +82,24 @@ function Timeline({progress}) {
   </View>;
 }
 
+function channelFocus(previous, canGoBack, canGoForward) {
+  if ((previous === 'previous' && canGoBack) || (previous === 'next' && canGoForward)) return previous;
+  return canGoForward ? 'next' : canGoBack ? 'previous' : 'play';
+}
+
 export default function Player({
   uri, title, kind, live, audioOnly, expiresAt, measurementId, previousChannel, nextChannel,
   episodes, currentEpisode, chooseEpisode, nextEpisode, options, changeOptions, close,
 }) {
   const compact = useWindowDimensions().width < 740;
   const surface = useRef(null);
-  const measurement = useRef(measurementId);
+  const [request, setRequest] = useState({selection: measurementId, id: measurementId, attempt: 0, initialPositionMs: 0});
+  const lastPosition = useRef(0);
   const lastControl = useRef('play');
   const timer = useRef(null);
   const suppressSelectUntil = useRef(0);
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState('opening');
-  const [attempt, retry] = useState(0);
   const [progress, setProgress] = useState(initialProgress);
   const [label, setLabel] = useState('');
   const [focusTarget, setFocusTarget] = useState('play');
@@ -104,11 +110,30 @@ export default function Player({
   const [tracksLoading, setTracksLoading] = useState(false);
   const [trackError, setTrackError] = useState('');
 
+  // Apply the new channel and its playback state in one commit. Keep the mounted
+  // surface (including the retry key) and prefer the button that changed channel.
+  if (request.selection !== measurementId) {
+    const target = channelFocus(lastControl.current, previousChannel, nextChannel);
+    setRequest({selection: measurementId, id: measurementId, attempt: request.attempt, initialPositionMs: 0});
+    setPaused(false);
+    setStatus('opening');
+    setProgress(initialProgress);
+    setLabel(target === 'previous' ? 'Önceki kanal' : target === 'next' ? 'Sonraki kanal' : '');
+    setFocusTarget(target);
+    setShowTools(true);
+    setImmersive(false);
+    setPanel(null);
+    setTracks(null);
+    setTracksLoading(false);
+    setTrackError('');
+  }
+
   const terminal = ['error', 'expired', 'ended'].includes(status);
   const waiting = status === 'opening' || status === 'reconnecting';
-  const playLabel = terminal ? 'Tekrar aç' : paused || waiting ? 'Oynat' : 'Duraklat';
+  const buffering = status === 'buffering' && !paused;
+  const playLabel = terminal ? 'Tekrar aç' : paused ? 'Oynat' : waiting ? 'Açılırken duraklat' : 'Duraklat';
   const canHide = status === 'playing' && !paused && !panel;
-  const visible = !immersive && (!canHide || showTools);
+  const visible = terminal || waiting || buffering || (!immersive && (!canHide || showTools));
 
   function scheduleHide() {
     clearTimeout(timer.current);
@@ -142,7 +167,7 @@ export default function Player({
       // The OK press that shows the controls must not activate the restored button.
       suppressSelectUntil.current = performance.now() + 100;
       reveal();
-    } else if (event.eventType === 'playPause' && !waiting && !terminal) {
+    } else if (event.eventType === 'playPause' && !terminal) {
       reveal();
       setPaused(value => !value);
     }
@@ -150,16 +175,18 @@ export default function Player({
 
   function button(id, icon, title, action, disabled = false) {
     return <Control icon={icon} label={title} disabled={disabled} compact={compact}
-      preferred={focusTarget === id || terminal && id === (status === 'expired' ? 'back' : 'play')}
+      preferred={!disabled && id === (terminal ? (status === 'expired' ? 'back' : 'play') : focusTarget)}
       onFocus={() => {
         lastControl.current = id;
         setFocusTarget(null);
-        setLabel(title);
+        setLabel(id === 'play' ? 'play' : title);
         scheduleHide();
       }}
       onPress={() => {
         reveal();
-        if (visible && performance.now() >= suppressSelectUntil.current) action();
+        if (!visible || disabled || performance.now() < suppressSelectUntil.current) return;
+        lastControl.current = id;
+        action();
       }}/>;
   }
 
@@ -199,12 +226,16 @@ export default function Player({
   }
 
   function restart() {
-    measurement.current = beginPlayback(kind);
+    const initialPositionMs = !live && status === 'error' ? lastPosition.current : 0;
+    lastPosition.current = initialPositionMs;
+    setRequest({selection: measurementId, id: beginPlayback(kind), attempt: request.attempt + 1, initialPositionMs});
+    setShowTools(true);
+    setImmersive(false);
     setStatus('opening');
     setPaused(false);
     setProgress(initialProgress);
     setFocusTarget('play');
-    retry(number => number + 1);
+    setLabel('play');
   }
 
   function fullscreen() {
@@ -213,19 +244,30 @@ export default function Player({
     setShowTools(false);
   }
 
-  function reportProgress(event) {
-    const value = event.nativeEvent;
-    if (Number.isFinite(value.positionMs) && Number.isFinite(value.durationMs) && value.durationMs > 0) setProgress(value);
+  function reportProgress(value) {
+    if (live || !Number.isFinite(value.positionMs) || !Number.isFinite(value.durationMs) || value.durationMs <= 0) return;
+    // Keep exact progress for a retry, but repaint the clock at most once per second.
+    const {positionMs, durationMs, seekable} = value;
+    if (seekable && positionMs > 0 && positionMs < durationMs) lastPosition.current = positionMs;
+    setProgress(previous => previous.seekable === seekable && previous.durationMs === durationMs &&
+      Math.floor(previous.positionMs / 1000) === Math.floor(positionMs / 1000)
+      ? previous : {positionMs, durationMs, seekable});
   }
 
+  // A previous decoder may still have queued events when the next channel opens.
+  const current = handle => ({nativeEvent}) => {
+    if (nativeEvent.measurementId === request.id) handle(nativeEvent);
+  };
+
   return <View style={styles.screen}>
-    <SurfaceBoundary key={attempt} onFailure={() => setStatus('error')}>
+    <SurfaceBoundary key={request.attempt} onFailure={() => setStatus('error')}>
       <PlayerSurface ref={surface} source={uri} paused={paused} expiresAt={expiresAt} audioOnly={audioOnly} style={styles.surface}
+        measurementId={request.id} initialPositionMs={request.initialPositionMs}
         volume={options.volume} speed={options.speed} fillScreen={options.fillScreen}
-        onPlaybackState={event => setStatus(event.nativeEvent.state)}
-        onFirstData={() => firstData(measurement.current)} onFirstFrame={() => firstFrame(measurement.current)}
-        onStartup={event => startupStages(measurement.current, event.nativeEvent)}
-        onRecovered={event => recovered(measurement.current, event.nativeEvent.elapsedMs)} onProgress={reportProgress}/>
+        onPlaybackState={current(event => setStatus(event.state))}
+        onFirstData={current(() => firstData(request.id))} onFirstFrame={current(() => firstFrame(request.id))}
+        onStartup={current(event => startupStages(request.id, event))}
+        onRecovered={current(event => recovered(request.id, event.elapsedMs))} onProgress={current(reportProgress)}/>
     </SurfaceBoundary>
     {!visible && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
       hasTVPreferredFocus focusable style={StyleSheet.absoluteFill} onPress={reveal}/>}
@@ -242,7 +284,7 @@ export default function Player({
         <View style={styles.controls}>
           {terminal
             ? button('play', 'retry', 'Tekrar aç', restart, status === 'expired')
-            : button('play', paused || waiting ? 'play' : 'pause', playLabel, () => { if (!waiting) setPaused(value => !value); })}
+            : button('play', paused ? 'play' : 'pause', playLabel, () => setPaused(value => !value))}
           {live ? <>
             {button('previous', 'previous', 'Önceki kanal', previousChannel, !previousChannel)}
             {button('next', 'next', 'Sonraki kanal', nextChannel, !nextChannel)}
@@ -253,7 +295,7 @@ export default function Player({
           </>}
           {button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
           <Text numberOfLines={1} style={styles.controlLabel}>
-            {label === 'Duraklat' || label === 'Oynat' ? playLabel : label}
+            {label === 'play' ? playLabel : label}
           </Text>
           {button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
@@ -264,8 +306,8 @@ export default function Player({
         </View>
       </View>
     </>}
-    {(waiting || terminal) && <View pointerEvents="none" style={styles.messageArea}>
-      {waiting && <ActivityIndicator color="#f6f6f8"/>}
+    {(waiting || buffering || terminal) && <View pointerEvents="none" style={styles.messageArea}>
+      {(waiting || buffering) && <ActivityIndicator color="#f6f6f8"/>}
       <Text accessibilityLiveRegion="polite" style={styles.message}>{status === 'opening' ? title + ' açılıyor…' : messages[status]}</Text>
     </View>}
     {panel && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}

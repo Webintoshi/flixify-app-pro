@@ -1,5 +1,6 @@
-import {fold, kinds} from './catalog.mjs';
-import {channelCategories, channelCountries, findChannelText} from './liveLineup.mjs';
+import {runCatalog, titleOrder} from './catalogWork.mjs';
+import {directorySteps, fold, kinds} from './catalog.mjs';
+import {channelCategories, channelCountries, channelSteps, findChannelText} from './liveLineup.mjs';
 
 export const browseKinds = ['live', 'movie', 'series'];
 export const itemKey = item => item.kind + ':' + item.id;
@@ -14,6 +15,38 @@ const pageSize = 36;
 export const pageForIndex = index => Math.max(1, Math.floor(index / pageSize) + 1);
 
 const searchTitles = new WeakMap();
+const groupCounts = new WeakMap();
+
+function searchTitle(item) {
+  let name = searchTitles.get(item);
+  if (name === undefined) {
+    name = item.kind === 'live' ? findChannelText(item.title + ' ' + (item.sourceTitle || ''))
+      : fold([item.title, ...(item.alternateTitles || [])].join('\n'));
+    searchTitles.set(item, name);
+  }
+  return name;
+}
+
+function* projectDirectory(source, kind, groups, raw, preview) {
+  let rows = yield* directorySteps(source, kind, groups, raw);
+  if (preview) return rows.slice(0, 60);
+  if (kind === 'live') rows = yield* channelSteps(rows);
+  // Precompute search and category counts outside React render. The identity of
+  // the immutable result array ties the index to a single provider response.
+  const counts = new Map();
+  for (let index = 0; index < rows.length; index++) {
+    if (index % 64 === 0) yield;
+    const item = rows[index];
+    searchTitle(item);
+    for (const id of item.groupIds) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  groupCounts.set(rows, counts);
+  return rows;
+}
+
+export function prepareDirectory(source, kind, groups, raw, signal, preview = false) {
+  return runCatalog(projectDirectory(source, kind, groups, raw, preview), signal);
+}
 
 export function queryMatcher(query) {
   const term = fold(query.trim());
@@ -22,13 +55,7 @@ export function queryMatcher(query) {
   return item => {
     const channel = item.kind === 'live';
     if (channel && !channelTerm) return false;
-    let name = searchTitles.get(item);
-    if (name === undefined) {
-      name = channel ? findChannelText(item.title + ' ' + (item.sourceTitle || ''))
-        : fold([item.title, ...(item.alternateTitles || [])].join('\n'));
-      searchTitles.set(item, name);
-    }
-    return name.includes(channel ? channelTerm : term);
+    return searchTitle(item).includes(channel ? channelTerm : term);
   };
 }
 
@@ -44,19 +71,21 @@ export function catalogChoices(catalogs, kindsInView) {
   let total = 0;
   for (const kind of kindsInView) {
     const directory = catalogs[kind];
-    if (!directory) continue;
+    if (!directory?.rows || !directory.groups) continue;
     total += directory.rows.length;
     if (kindsInView.length > 1) choices.push({id: kind, title: kinds[kind][0], count: directory.rows.length});
-    const countsById = new Map();
-    for (const item of directory.rows) {
-      for (const id of item.groupIds) countsById.set(id, (countsById.get(id) || 0) + 1);
+    const countsById = groupCounts.get(directory.rows) ?? new Map();
+    if (!groupCounts.has(directory.rows)) {
+      for (const item of directory.rows) {
+        for (const id of item.groupIds) countsById.set(id, (countsById.get(id) || 0) + 1);
+      }
     }
     for (const group of directory.groups) {
       const count = countsById.get(group.id);
       if (count) groups.push({id: kind + ':' + group.id, title: groupLabel(group.name), count});
     }
   }
-  groups.sort((a, b) => a.title.localeCompare(b.title, 'tr', {numeric: true, sensitivity: 'base'}));
+  groups.sort((a, b) => titleOrder.compare(a.title, b.title));
   return [{id: '', title: 'Tümü', count: total}, ...choices, ...groups];
 }
 

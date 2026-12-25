@@ -1,3 +1,4 @@
+import {finishCatalog} from './catalogWork.mjs';
 import groups from './movieGroups.mjs';
 export const origin = 'http://tv.flixify.vip:8080';
 export const kinds = {
@@ -41,10 +42,11 @@ function artwork(art) {
 }
 
 function releaseYear(row) {
-  const year = [row.year, row.release_year, row.releaseYear, row.releaseDate, row.release_date]
-    .map(value => /^(19\d{2}|20\d{2})(?:$|-\d{2}-\d{2}(?:$|T))/.exec(String(value ?? '').trim())?.[1])
-    .find(Boolean);
-  return year ? Number(year) : undefined;
+  for (const value of [row.year, row.release_year, row.releaseYear, row.releaseDate, row.release_date]) {
+    if (value == null) continue;
+    const year = /^(19\d{2}|20\d{2})(?:$|-\d{2}-\d{2}(?:$|T))/.exec(String(value).trim());
+    if (year) return Number(year[1]);
+  }
 }
 
 const turkish = 'tr|tur|turkce|turkish';
@@ -73,7 +75,10 @@ function audioLabels(value, depth = 0) {
 }
 
 function vodLanguage(row, title, category, markers) {
-  const audio = audioFields.flatMap(field => audioLabels(row[field]));
+  const audio = [];
+  for (const field of audioFields) {
+    if (row[field] != null) for (const label of audioLabels(row[field])) audio.push(label);
+  }
   const labels = audio.length ? audio : audioLabels(row.language);
   if (labels.some(label => turkishAudio.test(label) && !subtitles.test(label))) return 3;
   if (labels.some(label => foreignAudio.test(label) || subtitles.test(label))) return 0;
@@ -113,9 +118,11 @@ function compareVod(left, right) {
     Number(left.item.id) - Number(right.item.id);
 }
 
-function curateVod(kind, byStream) {
+function* curateVod(kind, byStream) {
+  let processed = 0;
   const tmdbByFallback = new Map();
   for (const entry of byStream.values()) {
+    if (++processed % 128 === 0) yield;
     if (!entry.tmdb || !entry.fallback) continue;
     const previous = tmdbByFallback.get(entry.fallback);
     tmdbByFallback.set(entry.fallback, previous === undefined || previous === entry.tmdb ? entry.tmdb : '');
@@ -123,6 +130,7 @@ function curateVod(kind, byStream) {
 
   const byWork = new Map();
   for (const entry of byStream.values()) {
+    if (++processed % 128 === 0) yield;
     const tmdb = entry.tmdb || tmdbByFallback.get(entry.fallback);
     const key = tmdb ? 'tmdb:' + tmdb : entry.fallback || 'stream:' + entry.item.id;
     const group = byWork.get(key);
@@ -132,7 +140,8 @@ function curateVod(kind, byStream) {
 
   const output = [];
   for (const group of byWork.values()) {
-    group.sort(compareVod);
+    if (++processed % 64 === 0) yield;
+    if (group.length > 1) group.sort(compareVod);
     const selected = group[0];
     if (kind === 'movie' && selected.language === 0) continue;
     const item = selected.item;
@@ -153,12 +162,18 @@ function curateVod(kind, byStream) {
 }
 
 export function directoryItems(s, kind, groups, rows) {
+  return finishCatalog(directorySteps(s, kind, groups, rows));
+}
+
+export function* directorySteps(s, kind, groups, rows) {
   if (!Array.isArray(rows)) throw Error('Sağlayıcı içerik listesini döndürmedi.');
   const byCategory = new Map(groups.map(group => [group.id, group]));
   const excluded = new Set((s.livePolicy?.excludedIds || []).map(String));
   const seen = new Map();
   const vod = new Map();
+  let processed = 0;
   for (const r of rows) {
+    if (++processed % 16 === 0) yield;
     const id = String((kind === 'series' ? r?.series_id : r?.stream_id) ?? '');
     const category = byCategory.get(String(r?.category_id));
     if (!validId(id) || typeof r.name !== 'string' || !r.name.trim() || !category) continue;
@@ -194,7 +209,8 @@ export function directoryItems(s, kind, groups, rows) {
     if (!main.tmdb) main.tmdb = other.tmdb;
     vod.set(id, main);
   }
-  return kind === 'live' ? [...seen.values()] : curateVod(kind, vod);
+  if (kind === 'live') return [...seen.values()];
+  return yield* curateVod(kind, vod);
 }
 export function episodes(s,parent,raw) {
   if (!raw?.episodes || parent.scope !== s.sourceVersion) throw Error('Bölümler alınamadı.');

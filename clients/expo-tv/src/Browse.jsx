@@ -42,6 +42,22 @@ function useNavigationSound() {
   return cue;
 }
 
+const episodeHeight = 50;
+const episodeLayout = (_, index) => ({index, length: episodeHeight, offset: index * episodeHeight});
+
+function EpisodeList({parts, lastId, start, back}) {
+  const [target, setTarget] = useState(() => Math.max(0, parts.findIndex(item => item.id === lastId)));
+  const initialIndex = useRef(Math.max(0, target - 1));
+  return <FlatList data={parts} style={styles.detailScroll} keyExtractor={item => item.id}
+    initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false}
+    initialScrollIndex={initialIndex.current || undefined} getItemLayout={episodeLayout}
+    scrollAnimationEnabled={false} extraData={target}
+    renderItem={({item, index}) => <View style={styles.episode}>
+      <Button preferred={target === index} onFocus={() => setTarget(null)} onPress={() => start(item)}>{item.title}</Button>
+    </View>}
+    ListFooterComponent={<Button onPress={back}>Geri</Button>}/>;
+}
+
 export default function Browse({source, logout, recheck, loadAccount, requestFavorites}) {
   const {width, height} = useWindowDimensions();
   const railWidth = width >= 850 ? 173 : 151;
@@ -226,9 +242,9 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }, [playing, detail, screen, query, category]);
 
   function start(item, channelChange = false) {
-    const measurementId = beginPlayback(item.kind, channelChange);
     try {
       const uri = media(source, item);
+      const measurementId = beginPlayback(item.kind, channelChange);
       cue.current?.stop().catch(() => {});
       if (item.kind === 'episode') lastEpisode.current = item.id;
       setPlaying({
@@ -348,24 +364,26 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     </View>
     {detail && !playing && <View style={styles.detail}>
       {!!detail.art && <Image source={{uri: detail.art}} resizeMode="contain" style={styles.detailArt}/>}
-      <ScrollView scrollAnimationEnabled={false} style={styles.detailScroll} contentContainerStyle={styles.detailContent}>
-        <Copy>{groupLabel(detail.category)}</Copy>
-        <Title size={38}>{detail.title}</Title>
-        {!!focusedDetail?.tags.length && <Copy>{focusedDetail.tags.join(' · ')}</Copy>}
-        {!!(focusedDetail?.plot || detail.description) && <Copy>{focusedDetail?.plot || detail.description}</Copy>}
-        <Action title={isFavorite(detail) ? 'Favorilerden çıkar' : 'Favorilere ekle'} icon={isFavorite(detail) ? 'heartFill' : 'heart'}
-          disabled={!canFavorite(detail)} onPress={() => favorites.toggle(detail)} style={styles.detailFavorite}/>
-        {!!favorites.writeError && <Status>{favorites.writeError}</Status>}
-        {detail.kind === 'series' ? <>
-          {!parts.length && !detailError && <Copy>Bölümler yükleniyor…</Copy>}
-          {parts.map((item, index) => <Button key={item.id} preferred={lastEpisode.current === item.id || !lastEpisode.current && index === 0}
-            onPress={() => start(item)}>{item.title}</Button>)}
-        </> : <Button preferred onPress={() => start(detail)}>İzle</Button>}
-        {!!detailError && <><Copy>{detailError}</Copy><Button onPress={refresh}>Tekrar dene</Button></>}
-        <Button onPress={back}>Geri</Button>
-      </ScrollView>
+      <View style={styles.detailScroll}>
+        <ScrollView scrollAnimationEnabled={false} style={parts.length ? styles.seriesSummary : styles.detailScroll}
+          contentContainerStyle={styles.detailContent}>
+          <Copy>{groupLabel(detail.category)}</Copy>
+          <Title size={38}>{detail.title}</Title>
+          {!!focusedDetail?.tags.length && <Copy>{focusedDetail.tags.join(' · ')}</Copy>}
+          {!!(focusedDetail?.plot || detail.description) && <Copy>{focusedDetail?.plot || detail.description}</Copy>}
+          <Action title={isFavorite(detail) ? 'Favorilerden çıkar' : 'Favorilere ekle'} icon={isFavorite(detail) ? 'heartFill' : 'heart'}
+            disabled={!canFavorite(detail)} onPress={() => favorites.toggle(detail)} style={styles.detailFavorite}/>
+          {!!favorites.writeError && <Status>{favorites.writeError}</Status>}
+          {detail.kind === 'series'
+            ? !parts.length && !detailError && <Copy>Bölümler yükleniyor…</Copy>
+            : <Button preferred onPress={() => start(detail)}>İzle</Button>}
+          {!!detailError && <><Copy>{detailError}</Copy><Button onPress={refresh}>Tekrar dene</Button></>}
+          {!parts.length && <Button onPress={back}>Geri</Button>}
+        </ScrollView>
+        {!!parts.length && <EpisodeList parts={parts} lastId={lastEpisode.current} start={start} back={back}/>}
+      </View>
     </View>}
-    {playing && <Player key={playing.measurementId} {...playing} close={back}
+    {playing && <Player key={playing.live ? 'live' : playing.measurementId} {...playing} close={back}
       options={playerOptions} changeOptions={setPlayerOptions}
       episodes={playingEpisodes} currentEpisode={playing.id}
       chooseEpisode={item => { if (item.id !== playing.id) start(item); }}
@@ -399,6 +417,8 @@ const styles = StyleSheet.create({
   detail: {flex: 1, flexDirection: 'row', padding: 36, gap: 30, backgroundColor: colors.rail},
   detailArt: {width: '26%', height: '94%'},
   detailScroll: {flex: 1},
+  seriesSummary: {maxHeight: '52%', flexGrow: 0},
+  episode: {height: episodeHeight, justifyContent: 'center'},
   detailContent: {gap: 12, paddingVertical: 12},
   detailFavorite: {alignSelf: 'flex-start'},
 });

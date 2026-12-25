@@ -12,6 +12,8 @@ class FlixifyVlcModule : Module() {
     View(FlixifyVlcView::class) {
       Events("onPlaybackState", "onFirstData", "onFirstFrame", "onStartup", "onRecovered", "onProgress")
       Prop("source") { view: FlixifyVlcView, value: String -> view.streamUri = value }
+      Prop("measurementId", 0.0) { view: FlixifyVlcView, value: Double -> view.measurementId = value }
+      Prop("initialPositionMs", 0.0) { view: FlixifyVlcView, value: Double -> view.initialPositionMs = value.toLong().coerceAtLeast(0L) }
       Prop("expiresAt") { view: FlixifyVlcView, value: Double -> view.expiresAt = value.toLong() }
       Prop("audioOnly") { view: FlixifyVlcView, value: Boolean -> view.audioOnly = value }
       Prop("paused") { view: FlixifyVlcView, value: Boolean -> view.paused = value }

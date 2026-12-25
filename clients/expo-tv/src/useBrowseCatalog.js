@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState} from 'react';
-import {categories, directoryItems, fold, items, kinds} from './catalog.mjs';
-import {curateChannels} from './liveLineup.mjs';
+import {categories, fold, kinds} from './catalog.mjs';
+import {prepareDirectory} from './browseCatalog.mjs';
 import {catalogRequest} from './network';
 import {markLibrary} from './timing';
 
@@ -24,8 +24,8 @@ function createCatalog(source) {
 
   async function directory(kind) {
     const [allowed, raw] = await Promise.all([groups(kind), request(kinds[kind][2])]);
-    const rows = directoryItems(source, kind, allowed, raw);
-    return {groups: allowed, rows: kind === 'live' ? curateChannels(rows) : rows};
+    const rows = await prepareDirectory(source, kind, allowed, raw, controller.signal);
+    return {groups: allowed, rows};
   }
 
   async function preview(kind) {
@@ -34,8 +34,8 @@ function createCatalog(source) {
     for (const group of [...new Set([...featured, ...allowed])]) {
       if (controller.signal.aborted) return {rows: []};
       const raw = await request(kinds[kind][2], {category_id: group.id});
-      const rows = items(source, kind, group, raw);
-      if (rows.length) return {rows: rows.slice(0, 60)};
+      const rows = await prepareDirectory(source, kind, [group], raw, controller.signal, true);
+      if (rows.length) return {rows};
     }
     return {rows: []};
   }

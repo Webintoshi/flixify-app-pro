@@ -122,9 +122,12 @@ class VlcPlayback(
   private var speed = 1f
   private var fillScreen = false
 
-  fun open(uri: Uri, live: Boolean, audioOnly: Boolean, expiresAt: Long, paused: Boolean) {
+  private var resumeMs = 0L
+
+  fun open(uri: Uri, live: Boolean, audioOnly: Boolean, expiresAt: Long, paused: Boolean, initialPositionMs: Long) {
     close()
     this.paused = paused
+    resumeMs = if (live) 0L else initialPositionMs
     source = Source(uri, live, audioOnly, expiresAt)
     attempts = 0
     playbackStarted = false
@@ -291,6 +294,10 @@ class VlcPlayback(
       } else if (hasOutput && request.live && now - lastProgressAt >= STALL_TIMEOUT_MS) {
         recover("error")
         return
+      }
+      if (resumeMs > 0L && input.player.isSeekable && input.player.length > 0L) {
+        input.player.setTime(resumeMs.coerceAtMost(input.player.length - 1L))
+        resumeMs = 0L
       }
       if (!request.live && hasOutput && now - reportedProgressAt >= 1_000L) {
         reportProgress(input.player)

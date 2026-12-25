@@ -1,4 +1,5 @@
-import { curateLiveChannels, describeLiveChannel } from './vendor/live-catalog-curation.ts';
+import {finishCatalog, titleOrder} from './catalogWork.mjs';
+import {projectLiveChannels} from './vendor/live-catalog-curation.ts';
 import data from './liveLineupData.mjs';
 
 export const channelCategories = [
@@ -20,7 +21,6 @@ const news = new Set(['trthaber','cnnturk','ntv','ahaber','haberturk','sozcutv',
 const brands = { trt1:'TRT 1', startv:'Star TV', tv85:'TV8.5' };
 const namedBein = ['beinsport1','beinsport2','beinsport3','beinsport4','beinsport5','beinsportmax1','beinsportmax2','beinsport4k'];
 const fallbackPosition = { national:48.9, news:69.9, sports:94.9, documentary:117.9, kids:136.9, music:199.9, local:299.9 };
-const nameOrder = { numeric:true, sensitivity:'base' };
 const adultGroup = /(?:^|[^\p{L}\p{N}])(?:xxx|adults?|yetiskin(?:ler)?|erotik|\+18|18\+)(?=$|[^\p{L}\p{N}])/u;
 
 function identifyCountry(code, group, title) {
@@ -67,39 +67,51 @@ function position(name, category, group) {
 }
 
 export function curateChannels(channels) {
+  return finishCatalog(channelSteps(channels));
+}
+
+export function* channelSteps(channels) {
+  let processed = 0;
   const general = [], grownup = [];
   for (const channel of channels) {
+    if (++processed % 64 === 0) yield;
     const row = { ...channel, groupTitle: channel.category || '' };
     const destination = adultGroup.test(fold(row.groupTitle)) ? grownup : general;
     destination.push(row);
   }
   // Keep mature and general categories distinct when choosing each station's stream.
-  const projections = [curateLiveChannels(grownup), curateLiveChannels(general)];
+  const countryCodes = new Map();
+  const project = rows => projectLiveChannels(rows, undefined, (row, description) => {
+    countryCodes.set(row.id, description.countryCode);
+  });
+  const projections = [yield* project(grownup), yield* project(general)];
   const aliasesById = new Map();
   for (const { canonicalById } of projections) {
     for (const [id, canonical] of canonicalById) {
+      if (++processed % 128 === 0) yield;
       if (id === canonical) continue;
       const aliases = aliasesById.get(canonical) ?? [];
       aliases.push(id);
       aliasesById.set(canonical, aliases);
     }
   }
-  const ordered = projections.flatMap(({ items }) => items).flatMap(channel => {
+  const ordered = [];
+  for (const {items} of projections) for (const channel of items) {
+    if (++processed % 16 === 0) yield;
     const name = station(channel.title);
-    if (name === 'trt4k' || name.includes('sifirpanelbilgilendirme')) return [];
+    if (name === 'trt4k' || name.includes('sifirpanelbilgilendirme')) continue;
     const group = fold(channel.groupTitle);
-    const description = describeLiveChannel(channel.sourceTitle, channel.groupTitle);
-    const country = identifyCountry(description.countryCode, group, channel.sourceTitle);
+    const country = identifyCountry(countryCodes.get(channel.id), group, channel.sourceTitle);
     const liveCategory = identifyCategory(group, name, fold(channel.title));
-    return [{
+    ordered.push({
       ...channel, title: brands[name] ?? channel.title, country, liveCategory, aliases: aliasesById.get(channel.id),
       position: position(name, liveCategory, group),
-    }];
-  });
+    });
+  }
   ordered.sort((left, right) => {
     if (left.country !== 'tr') return right.country === 'tr' ? 1 : 0;
     if (right.country !== 'tr') return -1;
-    return left.position - right.position || left.title.localeCompare(right.title, 'tr', nameOrder) || Number(left.id) - Number(right.id);
+    return left.position - right.position || titleOrder.compare(left.title, right.title) || Number(left.id) - Number(right.id);
   });
   return ordered;
 }

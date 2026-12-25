@@ -45,7 +45,7 @@ class Fixture(catalog.Fixture):
                 if requested != ["4"]:
                     return self.send_error(404)
                 self.log_message("Opened Turkish series variant")
-        if path == "/live/demo/demo/2.ts":
+        if path in ("/live/demo/demo/2.ts", "/live/demo/demo/101.ts"):
             return self.test_live()
         if path.startswith("/series/demo/demo/") and path.endswith(".mkv"):
             self.log_message("Requested episode %s", path.rsplit("/", 1)[-1])

@@ -137,8 +137,22 @@ function compareCandidates<T extends CuratableLiveChannel>(left: Candidate<T>, r
 }
 
 export function curateLiveChannels<T extends CuratableLiveChannel>(rows: readonly T[], excludedIds: ReadonlySet<string> = new Set()): { items: Array<T & { sourceTitle: string }>; canonicalById: Map<string, string> } {
+  const steps = projectLiveChannels(rows, excludedIds);
+  let step;
+  do { step = steps.next(); } while (!step.done);
+  return step.value;
+}
+
+// TV callers can pause between batches without losing cross-batch station aliases.
+export function* projectLiveChannels<T extends CuratableLiveChannel>(
+  rows: readonly T[],
+  excludedIds: ReadonlySet<string> = new Set(),
+  onSelected?: (row: T, description: LiveChannelDescription) => void,
+) {
+  let processed = 0;
   const groups = new Map<string, Array<Candidate<T>>>();
   for (const row of rows) {
+    if (++processed % 16 === 0) yield;
     if (excludedIds.has(row.id) || (row.providerId && excludedIds.has(row.providerId))) continue;
     const sourceTitle = row.sourceTitle ?? row.title;
     const description = describeLiveChannel(sourceTitle, row.groupTitle);
@@ -148,9 +162,11 @@ export function curateLiveChannels<T extends CuratableLiveChannel>(rows: readonl
   }
   const items: Array<T & { sourceTitle: string }> = [], canonicalById = new Map<string, string>();
   for (const [, bucket] of [...groups.entries()].sort(([a], [b]) => compareText(a, b))) {
+    if (++processed % 64 === 0) yield;
     const candidates = bucket.filter(({ row }) => row.available !== false && row.playbackAllowed !== false && !row.lookupFailed).sort(compareCandidates);
     const selected = candidates[0];
     if (!selected) continue;
+    onSelected?.(selected.row, selected.description);
     items.push({ ...selected.row, title: selected.description.displayName, sourceTitle: selected.sourceTitle });
     for (const { row } of [...bucket].sort((a, b) => compareText(a.row.id, b.row.id))) canonicalById.set(row.id, selected.row.id);
   }
