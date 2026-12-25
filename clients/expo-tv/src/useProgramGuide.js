@@ -31,7 +31,7 @@ export default function useProgramGuide(source, channels, playingId) {
     }
     const controller = new AbortController();
     store.requests.set(key, controller);
-    catalogRequest(source, 'get_short_epg', {stream_id: key, limit: 8}, controller.signal)
+    Promise.resolve().then(() => catalogRequest(source, 'get_short_epg', {stream_id: key, limit: 8}, controller.signal))
       .then(programs).catch(() => []).then(rows => {
         if (controller.signal.aborted) return;
         store.requests.delete(key);
@@ -50,12 +50,17 @@ export default function useProgramGuide(source, channels, playingId) {
     clearTimeout(store.timer);
     store.current = item;
     store.timer = setTimeout(() => fetchOne(item), 120);
+    return () => {
+      if (store.current !== item) return;
+      clearTimeout(store.timer);
+      store.current = null;
+    };
   }, [store, fetchOne]);
 
   useEffect(() => {
     const current = playingId && channels.find(channel => channel.id === playingId);
     if (current) fetchOne(current);
-    if (store.current && store.current !== current) fetchOne(store.current);
+    if (tick > 0 && store.current && store.current !== current) fetchOne(store.current);
   }, [playingId, channels, store, tick, fetchOne]);
 
   const guideFor = useCallback(item => onAir(store.rows.get(item?.id)?.rows, Date.now()), [store, revision, tick]);

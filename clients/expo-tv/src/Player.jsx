@@ -16,6 +16,7 @@ const icons = {
   forward: require('../assets/player/seek-forward.png'),
   retry: require('../assets/player/retry.png'),
   volume: require('../assets/player/volume.png'),
+  guide: require('../assets/browse/live.png'),
   muted: require('../assets/player/muted.png'),
   audio: require('../assets/player/audio.png'),
   subtitles: require('../assets/player/captions.png'),
@@ -112,6 +113,7 @@ export default function Player({
   const [showTools, setShowTools] = useState(true);
   const [immersive, setImmersive] = useState(false);
   const [panel, setPanel] = useState(null);
+  const [settingOrigin, setSettingOrigin] = useState(null);
   const [tracks, setTracks] = useState(null);
   const [tracksLoading, setTracksLoading] = useState(false);
   const [trackError, setTrackError] = useState('');
@@ -129,6 +131,7 @@ export default function Player({
     setShowTools(true);
     setImmersive(false);
     setPanel(null);
+    setSettingOrigin(null);
     setTracks(null);
     setTracksLoading(false);
     setTrackError('');
@@ -205,6 +208,7 @@ export default function Player({
   async function openPanel(mode) {
     const operation = ++trackOperation.current;
     setTrackError('');
+    setSettingOrigin(null);
     setPanel(mode);
     if (mode !== 'audio' && mode !== 'subtitles') return;
     setTracks(null);
@@ -226,6 +230,12 @@ export default function Player({
 
   function closePanel() {
     trackOperation.current++;
+    if (live && ['volume', 'audio', 'subtitles'].includes(panel)) {
+      setSettingOrigin(panel);
+      setPanel('settings');
+      return;
+    }
+    setSettingOrigin(null);
     setPanel(null);
     setImmersive(false);
     setFocusTarget(lastControl.current);
@@ -323,12 +333,14 @@ export default function Player({
             {button('forward', 'forward', '10 saniye ileri sar', () => surface.current?.seekBy(10), !progress.seekable || terminal)}
             {kind === 'episode' && button('next', 'next', 'Sonraki bölüm', nextEpisode, !nextEpisode || status === 'expired')}
           </>}
-          {button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
+          {live
+            ? button('guide', 'guide', 'Mini rehber', () => openPanel('guide'), !canBrowse || status === 'expired')
+            : button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
           <Text numberOfLines={1} style={styles.controlLabel}>
             {label === 'play' ? playLabel : label}
           </Text>
-          {button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
-          {button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
+          {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
+          {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
           {kind === 'episode' && button('episodes', 'episodes', 'Sezonlar ve bölümler', () => openPanel('episodes'))}
           {button('settings', 'settings', 'Oynatıcı ayarları', () => openPanel('settings'))}
           {button('fullscreen', 'fullscreen', 'Tam ekran', fullscreen, terminal || waiting)}
@@ -344,6 +356,7 @@ export default function Player({
       channels={channels} channelIndex={channelIndex} chooseChannel={chooseChannel}
       guideFor={guideFor} requestGuide={requestGuide} close={closePanel}/>}
     {panel && panel !== 'guide' && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
+      openPanel={openPanel} settingOrigin={settingOrigin} tracksDisabled={terminal || waiting}
       tracks={tracks} selectTrack={selectTrack} tracksLoading={tracksLoading} trackError={trackError}
       episodes={episodes} currentEpisode={currentEpisode} live={live}
       chooseEpisode={item => { closePanel(); chooseEpisode(item); }}/>}

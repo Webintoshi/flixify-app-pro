@@ -90,7 +90,7 @@ export default function TvHome({
   const liked = hero && favorite(hero);
   const program = live ? guideFor?.(hero) : undefined;
   useEffect(() => {
-    if (live) requestGuide?.(hero);
+    if (live) return requestGuide?.(hero);
   }, [live, hero, requestGuide]);
   useEffect(() => () => clearTimeout(pendingArt.current), []);
   const preview = useCallback(item => {
@@ -191,7 +191,7 @@ const s = StyleSheet.create({
   station: {width: '37%', aspectRatio: 1.7, transform: [{rotate: '-5deg'}], borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},
   poster: {height: '80%', aspectRatio: 2 / 3, transform: [{rotate: '5deg'}], borderRadius: 8, backgroundColor: ink, overflow: 'hidden', justifyContent: 'center'},
   fade: {tintColor: ink},
-  sideFade: {...StyleSheet.absoluteFillObject, width: '100%', height: '100%'},
+  sideFade: {position: 'absolute', left: 0, top: 0, width: '100%', height: '100%'},
   bottomFade: {width: '100%', position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%'},
   edge: {height: '20%'},
   header: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 12},

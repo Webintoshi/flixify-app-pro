@@ -1,5 +1,6 @@
 """Inject timing probes into only the isolated Google TV build."""
 from pathlib import Path
+import sys
 
 
 def inject(filename, before, after):
@@ -10,12 +11,15 @@ def inject(filename, before, after):
     path.write_text(text.replace(before, after))
 
 
-account = "export default function Account({load, logout, close}) {"
-inject("src/Account.jsx", account, account + """
-  useEffect(() => { require("../benchmark-catalog.mjs").benchmark().catch(e => console.error(e.message)); }, []);""")
 timer = "  const elapsed = Math.round(performance.now() - selection.startedAt);"
 inject("src/timing.js", timer, timer + "\n  console.info('TV fixture first frame', selection.kind, elapsed);")
 
+if "--first-frame-only" in sys.argv:
+    raise SystemExit(0)
+
+account = "export default function Account({load, logout, close}) {"
+inject("src/Account.jsx", account, account + """
+  useEffect(() => { require("../benchmark-catalog.mjs").benchmark().catch(e => console.error(e.message)); }, []);""")
 # Save the timestamps of video frames actually submitted for rendering. Require
 # the separate first-frame notification too, not just a changed player position.
 native = "modules/flixify-vlc/android/src/main/java/vip/flixify/player/Media3Playback.kt"

@@ -3,7 +3,7 @@ import {Alert, BackHandler, FlatList, Image, ScrollView, StyleSheet, TVFocusGuid
 import {requireOptionalNativeModule} from 'expo';
 import {episodes, media} from './catalog.mjs';
 import {
-  browseKinds, catalogChoices, countryLabel, groupLabel, itemKey, liveFilters, matchesCategory,
+  browseKinds, catalogChoices, countryLabel, groupLabel, itemKey, liveFilters, liveShortcuts, matchesCategory,
   queryMatcher, matchingFavoriteIds, pageForIndex, shelf, slicePage, spotlights,
 } from './browseCatalog.mjs';
 import {Action, ChoiceDialog, EntryDialog, ItemDialog, colors} from './browseControls';
@@ -80,7 +80,9 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [railOpen, setRailOpen] = useState(false);
-  const [grid, setGrid] = useState(false);
+  const [gridCategory, setGridCategory] = useState('');
+  const grid = gridCategory !== '';
+  const hubOrigin = useRef(null);
   const [homeAnchor, setHomeAnchor] = useState('');
   const [recentIds, setRecentIds] = useState([]);
   const [revision, reload] = useState(0);
@@ -165,7 +167,18 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }, [detail, catalog, source]);
 
   const channels = values.live?.rows ?? empty;
-  const liveView = useMemo(() => liveFilters(channels, country, channelCategory), [channels, country, channelCategory]);
+  const recentChannels = useMemo(() => recentLineup(channels, recentIds), [channels, recentIds]);
+  const favoriteChannels = useMemo(() => {
+    if (!live || !favorites.keys.size) return empty;
+    return channels.filter(item => (!country || item.country === country) && matchingFavoriteIds(favorites.keys, item).length);
+  }, [channels, country, favorites.keys, live]);
+  const baseLive = useMemo(() => liveFilters(channels, country, gridCategory || channelCategory, grid),
+    [channels, country, channelCategory, gridCategory, grid]);
+  const liveView = useMemo(() => {
+    if (!live || grid) return baseLive;
+    const recent = country ? recentChannels.filter(item => item.country === country) : recentChannels;
+    return liveShortcuts(baseLive, channelCategory, favoriteChannels, recent);
+  }, [live, grid, baseLive, country, channelCategory, favoriteChannels, recentChannels]);
   const baseKey = baseKinds.join(',');
   const rows = useMemo(() => {
     if (showHome || account) return empty;
@@ -193,7 +206,6 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const movieShelf = useMemo(() => shelf('movie', values['preview:movie']?.rows ?? values.movie?.rows ?? empty), [values]);
   const seriesShelf = useMemo(() => shelf('series', values['preview:series']?.rows ?? values.series?.rows ?? empty), [values]);
   const homeChannels = useMemo(() => homeWindow(channels, homeAnchor), [channels, homeAnchor]);
-  const recentChannels = useMemo(() => recentLineup(channels, recentIds), [channels, recentIds]);
   const {guideFor, requestGuide} = useProgramGuide(source, channels, playing?.live ? playing.id : null);
   const liveHub = live && !grid && !query && rows.length > 0;
   const featured = useMemo(() => spotlights(movieShelf.rows, seriesShelf.rows), [movieShelf, seriesShelf]);
@@ -202,7 +214,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const gap = channelGrid ? 12 : 9;
   const cellWidth = Math.floor((availableWidth - gap * (columns - 1)) / columns);
   const prefix = showHome ? 'home' : screen;
-  const channelRows = useMemo(() => showHome ? channels : rows.filter(item => item.kind === 'live'), [showHome, channels, rows]);
+  const channelRows = useMemo(() => showHome ? channels : live ? rows : rows.filter(item => item.kind === 'live'),
+    [showHome, live, channels, rows]);
   const channelIndex = playing?.live ? channelRows.findIndex(item => item.id === playing.id) : -1;
   const playingEpisodes = playing?.kind === 'episode' ? parts : empty;
   const episodeIndex = playingEpisodes.findIndex(item => item.id === playing?.id);
@@ -225,7 +238,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       else if (liveHub) setRestore('live:' + itemKey(rows[0]));
       return;
     }
-    setGrid(false);
+    setGridCategory('');
+    hubOrigin.current = null;
     setRailOpen(false);
     if (next === 'home') setHomeAnchor('');
     setScreen(next);
@@ -237,7 +251,11 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }
 
   useEffect(() => {
-    if (liveHub && restore === 'live:first') setRestore('live:' + itemKey(rows[0]));
+    if (!liveHub || restore !== 'live:first') return;
+    const previous = hubOrigin.current;
+    hubOrigin.current = null;
+    const item = previous && rows.find(row => row.id === previous);
+    setRestore('live:' + itemKey(item || rows[0]));
   }, [liveHub, restore, rows]);
 
   function closeDialog() {
@@ -256,8 +274,14 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       setRestore(returnTo.current);
       return true;
     }
+    if (live && query && grid) {
+      setQuery('');
+      setPage(1);
+      setRestore('search');
+      return true;
+    }
     if (live && (grid || query)) {
-      setGrid(false);
+      setGridCategory('');
       setQuery('');
       setPage(1);
       setRestore('live:first');
@@ -325,6 +349,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }
   function commitSearch(text) {
     if (dialog.global) {
+      setGridCategory('');
       setScreen('home');
       setCategory('');
     }
@@ -341,8 +366,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const showSearch = () => setDialog({type: 'search', origin: 'search'});
   const showCategories = () => setDialog({type: 'categories', origin: 'categories'});
   const showCountries = () => setDialog({type: 'countries', origin: 'countries'});
-  const count = showHome || account || (!home && !currentReady) ? undefined
-    : live && !query ? channels.length : rows.length;
+  const count = showHome || account || (!home && !currentReady) ? undefined : rows.length;
   const prompt = category ? 'Bu kategoride ara' : prompts[screen];
   const listId = [screen, columns, category, live ? country : '', live ? liveView.selected : '', query, pageView.page].join('|');
   const pager = <Pager {...pageView} select={setPage} controls={controls} jump={() => setDialog({type: 'page', origin: 'jump'})}/>;
@@ -360,20 +384,27 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
         {favorites.writeError && !dialog && <Status>{favorites.writeError}</Status>}
         {showHome && <TvHome {...tileActions} {...favoriteActions} details={showOptions} featured={featured}
           movieShelf={movieShelf} seriesShelf={seriesShelf} homeChannels={homeChannels} recentChannels={recentChannels}
-          guideFor={guideFor} requestGuide={requestGuide} refresh={refresh} search={showSearch} openCategories={showCategories}
+          guideFor={guideFor} requestGuide={playing || detail ? undefined : requestGuide} refresh={refresh} search={showSearch} openCategories={showCategories}
           pending={previews.some(key => !values[key])} failed={previews.some(key => values[key]?.error)}/>}
         {liveHub && <TvLive key={country + '|' + liveView.selected} channels={rows} selected={liveView.selected}
           pills={liveView.pills} {...tileActions} {...favoriteActions} restore={restore}
           changeCategory={id => {setChannelCategory(id); setPage(1); setRestore('live:first');}}
-          guideFor={guideFor} requestGuide={requestGuide} search={showSearch} countries={showCountries} refresh={refresh}
-          all={() => {setGrid(true);setPage(1);setRestore('live:' + itemKey(rows[0]));}}/>}
+          guideFor={guideFor} requestGuide={playing || detail ? undefined : requestGuide} countries={showCountries} refresh={refresh}
+          search={channel => {hubOrigin.current = channel.id; showSearch();}}
+          all={channel => {
+            hubOrigin.current = channel.id;
+            setGridCategory('all');
+            setPage(1);
+            setRestore('live-pill:all');
+          }}/>}
         {account && <Account load={loadAccount} logout={logout}/>}
         {showArchive && <>
           {live && !!liveView.pills.length && <View style={styles.pills}>
             <ScrollView horizontal scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillList}>
               {liveView.pills.map(entry => <Action key={entry.id} title={entry.title} count={entry.count} variant="pill"
                 selected={entry.id === liveView.selected} {...controls('live-pill:' + entry.id)} onPress={() => {
-                  setChannelCategory(entry.id);
+                  if (grid) setGridCategory(entry.id);
+                  else setChannelCategory(entry.id);
                   setPage(1);
                 }}/>)}
             </ScrollView>
@@ -422,7 +453,10 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       channels={channelRows} channelIndex={channelIndex} chooseChannel={changeChannel}
       guideFor={guideFor} requestGuide={requestGuide}
       onDisplayed={() => {
-        if (playing.live) setRecentIds(ids => [playing.id, ...ids.filter(id => id !== playing.id)].slice(0,8));
+        // Preserve ordering when the viewer is zapping through the history itself.
+        if (playing.live && !(live && liveView.selected === 'recent')) {
+          setRecentIds(ids => ids[0] === playing.id ? ids : [playing.id, ...ids.filter(id => id !== playing.id)].slice(0, 8));
+        }
       }}
       episodes={playingEpisodes} currentEpisode={playing.id}
       chooseEpisode={item => { if (item.id !== playing.id) start(item); }}

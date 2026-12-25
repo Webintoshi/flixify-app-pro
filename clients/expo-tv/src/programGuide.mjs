@@ -43,7 +43,7 @@ export function clock(ms) {
 // Home is a preview of the line-up, never the player's channel list.
 export function homeWindow(channels, anchor) {
   const at = anchor ? channels.findIndex(item => item.id === anchor) : 0;
-  const start = at >= 14 ? at : 0;
+  const start = at >= 14 ? Math.min(at, channels.length - 14) : 0;
   return channels.slice(start, start + 14);
 }
 

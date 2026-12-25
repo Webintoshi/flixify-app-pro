@@ -34,7 +34,7 @@ function OptionList({rows, selected, shown, emptyMessage, choose, disabled}) {
 }
 
 export default function PlayerPanel({
-  mode, close, options, changeOptions, tracks, selectTrack, tracksLoading, trackError, episodes, currentEpisode, chooseEpisode, live,
+  openPanel, settingOrigin, tracksDisabled, mode, close, options, changeOptions, tracks, selectTrack, tracksLoading, trackError, episodes, currentEpisode, chooseEpisode, live,
 }) {
   const [shown, setShown] = useState(false);
   const setVolume = volume => changeOptions(previous => ({
@@ -76,11 +76,19 @@ export default function PlayerPanel({
                 onPress={() => changeOptions(previous => ({...previous, speed}))}/>)}
             </View>
           </>}
+          {live && <>
+            <Text style={styles.note}>Ses ve altyazı</Text>
+            <View style={styles.settingsRow}>
+              {['volume', 'audio', 'subtitles'].map(mode =>
+                <Action key={mode} title={labels[mode]} disabled={mode !== 'volume' && tracksDisabled}
+                  preferred={shown && settingOrigin === mode} onPress={() => openPanel(mode)}/>)}
+            </View>
+          </>}
           <Text style={styles.note}>Görüntü boyutu</Text>
           <View style={styles.settingsRow}>
-            <Action title="Ekrana sığdır" selected={!options.fillScreen} preferred={shown && live && !options.fillScreen}
+            <Action title="Ekrana sığdır" selected={!options.fillScreen} preferred={shown && live && !settingOrigin && !options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: false}))}/>
-            <Action title="Ekranı doldur" selected={options.fillScreen} preferred={shown && live && options.fillScreen}
+            <Action title="Ekranı doldur" selected={options.fillScreen} preferred={shown && live && !settingOrigin && options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: true}))}/>
           </View>
         </>}

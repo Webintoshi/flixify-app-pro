@@ -47,6 +47,27 @@ def schedule(stream):
     return {"epg_listings": programs}
 
 
+def live_chunks(payload):
+    # This single-program FFmpeg fixture is VBR. Pace packets by the transport
+    # stream clock (90 kHz PCR base), not the average bytes per second.
+    start = 0
+    first = None
+    due = 0
+    for offset in range(0, len(payload), 188):
+        if not (payload[offset+3] & 0x20 and payload[offset+4] >= 7 and payload[offset+5] & 0x10):
+            continue
+        clock = int.from_bytes(payload[offset+6:offset+11], "big") >> 7
+        if first is None:
+            first = clock
+        else:
+            yield due, payload[start:offset]
+            start = offset
+        due = (clock - first) / 90000
+    if first is None:
+        raise ValueError("Test stream lacks a program clock")
+    yield due, payload[start:]
+
+
 class Fixture(catalog.Fixture):
     hold_movie = False
 
@@ -109,19 +130,20 @@ class Fixture(catalog.Fixture):
         self.send_header("Content-Type", "video/mp2t")
         self.end_headers()
         payload = Path("live.ts").read_bytes()
-        batch = max(1, len(payload) // (75 * 8 * 188)) * 188
-        prefix = 188 * 256
+        # Give the decoder half a second of headroom, then follow wall time.
+        origin = time.monotonic() - 0.5
         try:
-            self.wfile.write(payload[:prefix])
-            for offset in range(prefix, len(payload), batch):
+            for due, chunk in live_chunks(payload):
+                delay = origin + due - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
                 with self.request_lock:
                     frozen = self.frozen_requests.get(path) == count
                 if frozen:
                     time.sleep(35)
                     return
-                self.wfile.write(payload[offset:offset + batch])
+                self.wfile.write(chunk)
                 self.wfile.flush()
-                time.sleep(0.125)
         except (BrokenPipeError, ConnectionResetError):
             return
 

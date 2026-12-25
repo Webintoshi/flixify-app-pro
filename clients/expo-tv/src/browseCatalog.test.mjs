@@ -3,7 +3,7 @@ import test from 'node:test';
 import {categories, directoryItems} from './catalog.mjs';
 import {curateChannels} from './liveLineup.mjs';
 import {
-  catalogChoices, favoriteKeys, liveFilters, matchesCategory, queryMatcher, matchingFavoriteIds, slicePage,
+  catalogChoices, favoriteKeys, liveFilters, liveShortcuts, matchesCategory, queryMatcher, matchingFavoriteIds, slicePage,
 } from './browseCatalog.mjs';
 
 const source = {sourceVersion: 'new-provider', moviePolicy: 'general-audience-only', livePolicy: {excludedIds: ['98']}};
@@ -86,4 +86,28 @@ test('localized series share a card, search terms and favorites while unique for
   assert.equal(matchesCategory(rows[0], 'series:1'), true);
   assert.equal(matchesCategory(rows[0], 'series:2'), true);
   assert.equal(catalogChoices({series: {groups, rows}}, ['series'])[0].count, 3);
+});
+
+test('all channels is independent of the hub category and honors country and entitlement filtering', () => {
+  const rows = [
+    {id:'8', country:'tr', liveCategory:'national'}, {id:'9', country:'tr', liveCategory:'sports'},
+    {id:'10', country:'de', liveCategory:'national'},
+  ];
+  const all = liveFilters(rows, '', 'all', true);
+  assert.deepEqual(all.rows, rows);
+  assert.equal(all.pills[0].count, rows.length);
+  assert.equal(liveFilters(rows, 'tr', 'all', true).rows.length, 2);
+  assert.equal(liveFilters(rows, 'tr', 'sports', true).rows[0].id, '9');
+  assert.equal(liveFilters(rows, 'de', 'sports', true).selected, 'all');
+  assert.equal(liveFilters(rows, 'tr', 'national').rows.length, 1);
+  assert.equal(liveFilters([], '', 'all', true).rows.length, 0);
+});
+
+test('live shortcuts keep the last-watched order and disappear when no longer available', () => {
+  const rows = [{id:'1', country:'tr', liveCategory:'national'}, {id:'4', country:'tr', liveCategory:'news'}];
+  const base = liveFilters(rows, 'tr', 'national');
+  assert.deepEqual(liveShortcuts(base, 'recent', [], [...rows].reverse()).rows, [rows[1],rows[0]]);
+  assert.equal(liveShortcuts(base, 'favorite', [rows[1]], []).rows[0].id, '4');
+  assert.equal(liveShortcuts(base, 'favorite', [], []).selected, 'national');
+  assert.equal(base.pills.length, 2);
 });

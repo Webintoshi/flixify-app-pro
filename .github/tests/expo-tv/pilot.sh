@@ -134,8 +134,9 @@ home_to_live() {
   photo 02b-Ana-Sayfa-Menu
   press CENTER
   see 'Tüm kanallar' clickable
-  photo 03-Canli-TV
   see 'Orman Günlüğü'
+  sleep 0.8
+  photo 03-Canli-TV
   has 'TRT 1' focused
 }
 
@@ -208,15 +209,52 @@ guide() {
 }
 
 live_grid() {
+  local previous='' station
   to_rail
   if ! has 'Tüm kanallar' clickable; then
     rail 'Canlı TV'
     see 'Tüm kanallar' clickable
   fi
+  for station in 'TRT 1' 'Kanal D'; do
+    if has "$station" focused; then previous=$station; break; fi
+  done
   tap_here 'Tüm kanallar'
-  see 'Ulusal' clickable
+  see 'Tümü' clickable
+  has '25 kanal'
+  has 'Ulusal' clickable
   has 'TRT 1' clickable
   photo 09-Tum-Kanallar
+  back
+  see 'Tüm kanallar' clickable
+  if [[ -n "$previous" ]]; then
+    see "$previous" focused
+    record "Grid Back restored $previous"
+  fi
+}
+
+without_program() {
+  local before
+  to_rail
+  if ! has 'Tüm kanallar' clickable; then
+    rail 'Canlı TV'
+    see 'Tüm kanallar' clickable
+  fi
+  tap_here 'Spor'
+  see 'TRT Spor' focused
+  # Check the actual title, separately from the channel card's content-desc.
+  grep -Fq 'text="TRT Spor"' "$xml"
+  if grep -Fq 'dk kaldı' "$xml"; then
+    record 'Unexpected program progress without guide data'
+    return 1
+  fi
+  photo 25-Spor-Rehbersiz
+  before=$(start_count)
+  press CENTER
+  wait_frame live-without-program "$before" 9000
+  last_channel 116
+  photo 26-Spor-Oynatici
+  back
+  see 'TRT Spor' focused
 }
 
 # Exercise the *home* channel order past the original 14-item shelf.
@@ -277,6 +315,11 @@ live_settings() {
   tap_here 'Oynatıcı ayarları'
   see 'Görüntü boyutu'
   photo 22-Canli-Ayarlar
+  tap_here 'Ses seviyesi'
+  see 'Sesi azalt' clickable
+  photo 27-Canli-Ses-Seviyesi
+  back
+  see 'Ses seviyesi' focused
   back
   see 'Duraklat' clickable
   back
@@ -386,8 +429,10 @@ stage episode
 stage live_settings
 stage home_previews
 stage channel_keys
+stage without_program
 
 adb shell dumpsys gfxinfo "$package" >"$evidence/gfxinfo.txt"
+adb shell dumpsys gfxinfo "$package" framestats >"$evidence/framestats.txt"
 adb shell dumpsys meminfo "$package" >"$evidence/meminfo.txt"
 record "Failed scenarios: $failures"
 test "$failures" = 0

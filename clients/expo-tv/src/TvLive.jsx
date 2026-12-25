@@ -20,15 +20,14 @@ function Program({channel, guide, compact, favorite, toggle, canFavorite, contro
   const progress = guide && Math.max(0, Math.min(1, (Date.now() - guide.start) / (guide.end - guide.start)));
   return <View style={styles.program}>
     <View pointerEvents="none" style={styles.artBoard}>
-      {image ? <>
-        <Image accessible={false} source={{uri: picture}} resizeMode="cover" fadeDuration={180}
-          onError={() => setBroken(picture)} style={styles.backdrop}/>
-        <Image accessible={false} source={require('../assets/browse/spotlight-shade.png')} style={styles.fade} resizeMode="stretch"/>
-        <Image accessible={false} source={require('../assets/player/shade.png')} style={styles.bottomFade} resizeMode="stretch"/>
-      </> : <View style={styles.station}>
+      {image ? <Image accessible={false} source={{uri: picture}} resizeMode="cover" fadeDuration={120}
+        resizeMethod="resize" onError={() => setBroken(picture)} style={styles.backdrop}/>
+      : <View style={styles.station}>
         <View style={styles.orbit}/><View style={[styles.orbit, styles.inner]}/>
         <View style={styles.largeLogo}><LiveLogo key={channel.id} channel={channel}/></View>
       </View>}
+      <Image accessible={false} source={require('../assets/browse/spotlight-shade.png')} style={styles.fade} resizeMode="stretch" fadeDuration={0}/>
+      <Image accessible={false} source={require('../assets/player/shade.png')} style={styles.bottomFade} resizeMode="stretch" fadeDuration={0}/>
     </View>
     <View style={[styles.copy, compact && styles.smallCopy]}>
       <View style={styles.eyebrow}>
@@ -64,15 +63,15 @@ export default function TvLive({channels, selected, pills, changeCategory, contr
   const compact = height < 490;
   const tileWidth = Math.max(86, Math.round((width - 105) / (width < 780 ? 6.3 : 7.4)) - 10);
   const [pointed, point] = useState(channels[0]);
+  const channel = useMemo(() => channels.includes(pointed) ? pointed : channels[0], [channels, pointed]);
   const restoredIndex = useMemo(() => restore ? channels.findIndex(c => 'live:' + itemKey(c) === restore) : -1, [restore, channels]);
-  const channel = restoredIndex >= 0 ? channels[restoredIndex] : pointed;
   const list = React.useRef(null);
   useEffect(() => {
     if (restoredIndex < 0) return;
     point(channels[restoredIndex]);
     list.current?.scrollToIndex({index: restoredIndex, animated: false, viewPosition: 0.35});
   }, [channels, restoredIndex]);
-  useEffect(() => { requestGuide(channel); }, [channel, requestGuide]);
+  useEffect(() => requestGuide?.(channel), [channel, requestGuide]);
   const guide = guideFor(channel);
   const filters = pills.find(item => item.id === selected);
   return <View style={styles.screen}>
@@ -83,14 +82,14 @@ export default function TvLive({channels, selected, pills, changeCategory, contr
         <Image source={require('../assets/flixify_logo.png')} style={styles.brand} accessible={false} resizeMode="contain"/>
         <Text style={styles.headerText}>Canlı TV</Text>
       </View>
-      <Action title="Tüm kanallar" icon="live" {...controls('live:grid')} onPress={all} style={styles.tool}/>
-      <Action label="Bu kategoride kanal ara" icon="search" {...controls('search')} onPress={search} style={styles.tool}/>
+      <Action title="Tüm kanallar" icon="live" {...controls('live:grid')} onPress={() => all(channel)} style={styles.tool}/>
+      <Action label="Bu kategoride kanal ara" icon="search" {...controls('search')} onPress={() => search(channel)} style={styles.tool}/>
       <Action label="Ülkeler" icon="globe" {...controls('countries')} onPress={countries} style={styles.tool}/>
       <Action label="İçerikleri yenile" icon="refresh" {...controls('refresh')} onPress={refresh} style={styles.tool}/>
     </View>
     <View style={styles.section}>
       <View style={styles.row}>
-        <Text style={styles.rowTitle}>{filters?.title || 'Canlı'} kanallar</Text>
+        <Text style={styles.rowTitle}>{selected === 'favorite' || selected === 'recent' ? filters.title : (filters?.title || 'Canlı') + ' kanallar'}</Text>
         <Text numberOfLines={1} style={styles.detail}>{channels.length} kanal</Text>
       </View>
       <View style={{height: compact ? 73 : 91}}>
@@ -127,8 +126,8 @@ const styles = StyleSheet.create({
   tool: {borderRadius:20,backgroundColor:'rgba(22,23,30,.86)',paddingHorizontal:9,minHeight:36},
   program: {flex:1,justifyContent:'center',paddingTop:58},
   artBoard: {position:'absolute',top:0,bottom:-94,right:0,left:0},
-  backdrop: {height:'100%',width:'81%',alignSelf:'flex-end'},
-  fade: {...StyleSheet.absoluteFillObject,width:'100%',height:'100%',tintColor:'#090a0e'},
+  backdrop: {position:'absolute',top:0,right:0,bottom:0,width:'81%'},
+  fade: {position:'absolute',left:0,top:0,width:'100%',height:'100%',tintColor:'#090a0e'},
   bottomFade: {position:'absolute',bottom:0,width:'100%',height:'63%',tintColor:'#090a0e'},
   station: {position:'absolute',width:'46%',top:'12%',right:'3%',height:'66%',alignItems:'center',justifyContent:'center'},
   orbit: {position:'absolute',width:'126%',height:'106%',borderRadius:320,backgroundColor:'#140f16',borderWidth:1,borderColor:'#2e1723',transform:[{rotate:'-16deg'}]},

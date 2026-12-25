@@ -32,5 +32,7 @@ test('preview never hides the channel selected beyond card fourteen and recents 
   assert.equal(homeWindow(rows).length, 14);
   assert.equal(homeWindow(rows, '15')[0].id, '15');
   assert.equal(homeWindow(rows, '99')[0].id, '1');
+  assert.equal(homeWindow(rows, '30').length, 14);
+  assert.equal(homeWindow(rows, '30').at(-1).id, '30');
   assert.deepEqual(recentLineup(rows, ['99', '15', '1']), [rows[14],rows[0]]);
 });

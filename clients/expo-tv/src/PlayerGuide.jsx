@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {FlatList, Image, Modal, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import {TvControl} from './browseControls';
 import {channelLabel, countryLabel} from './browseCatalog.mjs';
@@ -66,15 +66,18 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
   const [shown, setShown] = useState(false);
   const [target, setTarget] = useState(channelIndex);
   const playing = channels[channelIndex];
+  const [preview, setPreview] = useState(null);
+  useEffect(() => preview ? requestGuide?.(preview) : undefined, [preview, requestGuide]);
   const visible = width < 740 ? 3 : 4;
   const stride = Math.floor((width - 60) / visible);
   const offset = Math.max(0, Math.min(channels.length - visible, channelIndex - 1));
 
   function focus(item) {
     if (item.id === playing?.id) {
+      setPreview(null);
       if (shown) setTarget(null);
     } else if (shown) {
-      requestGuide?.(item);
+      setPreview(item);
     }
   }
   function select(id) {

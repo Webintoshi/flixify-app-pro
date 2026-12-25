@@ -89,7 +89,7 @@ export function catalogChoices(catalogs, kindsInView) {
   return [{id: '', title: 'Tümü', count: total}, ...choices, ...groups];
 }
 
-export function liveFilters(rows, country, category) {
+export function liveFilters(rows, country, category, includeAll = false) {
   const available = new Set();
   const inCountry = [];
   const counts = new Map();
@@ -101,8 +101,26 @@ export function liveFilters(rows, country, category) {
   }
   const countries = [{id: '', title: 'Tüm ülkeler'}, ...channelCountries.filter(([id]) => available.has(id)).map(([id, title]) => ({id, title}))];
   const pills = channelCategories.filter(([id]) => counts.has(id)).map(([id, title]) => ({id, title, count: counts.get(id)}));
+  if (includeAll && inCountry.length) pills.unshift({id: 'all', title: 'Tümü', count: inCountry.length});
   const selected = counts.has(category) ? category : pills[0]?.id;
-  return {countries, pills, selected, rows: inCountry.filter(row => row.liveCategory === selected)};
+  return {countries, pills, selected, rows: selected === 'all' ? inCountry : inCountry.filter(row => row.liveCategory === selected)};
+}
+
+// Shortcut membership is intersected with the currently allowed, curated
+// channels. Keep provider order for favorites and last-watched order for history.
+export function liveShortcuts(view, category, favorites, recent) {
+  const pills = [...view.pills];
+  let selected = view.selected;
+  let rows = view.rows;
+  for (const [id, title, list] of [['favorite', 'Favori kanallar', favorites], ['recent', 'Son izlenenler', recent]]) {
+    if (!list.length) continue;
+    pills.push({id, title, count: list.length});
+    if (category === id) {
+      rows = list;
+      selected = id;
+    }
+  }
+  return {...view, pills, selected, rows};
 }
 
 export function slicePage(rows, requested) {
