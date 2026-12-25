@@ -1,1 +1,1 @@
-{"platforms":["android"],"android":{"modules":["vip.flixify.player.FlixifyVlcModule"]}}
+{"platforms":["android"],"android":{"modules":["vip.flixify.player.FlixifyVlcModule","vip.flixify.player.FlixifyNavigationSoundModule"]}}

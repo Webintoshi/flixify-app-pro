@@ -179,6 +179,23 @@ wait_track_selected() {
 }
 
 wait_for 'Kumandayla giriş yap' focused
+if [ "${TV_CHECK_PAIRING_AND_FOCUS:-0}" = 1 ]; then
+  wait_for 'TV’ye giriş için QR kodu'
+  wait_for 'Eşleştirme kodu ABCD-EFGH'
+  capture 'Giris-QR'
+  "$RUNNER_TEMP/flixify-ui-python/bin/python" - "$evidence/Giris-QR.png" <<'PY'
+from PIL import Image, ImageChops, ImageOps, ImageStat
+import sys
+
+screen = Image.open(sys.argv[1]).convert("RGB")
+wall = Image.open("clients/expo-tv/assets/login/poster-wall.jpg").convert("RGB")
+expected = ImageOps.fit(wall, screen.size)
+width, height = screen.size
+right = (int(width * 0.60), int(height * 0.15), int(width * 0.99), int(height * 0.87))
+difference = ImageStat.Stat(ImageChops.difference(screen.crop(right), expected.crop(right))).mean
+assert max(difference) < 24, f"The poster wall must fill the screen without an intrinsic-size crop: {difference}"
+PY
+fi
 press CENTER
 tap 'E-posta adresi'
 adb shell input text 'tv-test@example.invalid'
@@ -189,6 +206,35 @@ adb shell input text '123456'
 adb shell input keyevent KEYCODE_BACK
 tap 'Giriş yap'
 wait_for '2008 Filmler'
+if [ "${TV_CHECK_PAIRING_AND_FOCUS:-0}" = 1 ]; then
+  wait_for 'Ana Sayfa' focused
+  adb shell input dpad keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
+  wait_for 'Filmler' focused
+  press CENTER
+  wait_for 'Filmlerde ara' clickable
+  printf 'QR rendered, remote sign-in completed, two directional presses and OK selected Movies.\n'
+fi
+
+if [ "${TV_CHECK_LOCALIZED_CATALOG:-0}" = 1 ]; then
+  tap 'Favoriler'
+  wait_for 'Big Buck Bunny' clickable
+  wait_for 'Orman Günlüğü' clickable
+
+  tap 'Filmler'
+  wait_for '40 içerik'
+  if node_for 'Waldhase [DE]' >/dev/null 2>&1; then
+    printf 'The German movie copy is still visible.\n' >&2
+    exit 1
+  fi
+  tap 'Filmlerde ara'
+  wait_for 'Filmlerde ara'
+  adb shell input text 'Waldhase'
+  adb shell input keyevent KEYCODE_BACK
+  tap 'Ara'
+  wait_for 'Big Buck Bunny' clickable
+  wait_for '1 sonuç'
+  capture 'Film-Tekillestirme'
+fi
 
 tap 'Canlı TV'
 before=$(start_count)
@@ -229,6 +275,13 @@ median=$(sed -En 's/^movie-[123] .*frameMs=([0-9]+)$/\1/p' "$evidence/playback-t
 printf 'Median native movie start: %s ms\n' "$median" | tee -a "$evidence/playback-timings.txt"
 
 tap 'Diziler'
+if [ "${TV_CHECK_LOCALIZED_CATALOG:-0}" = 1 ]; then
+  wait_for '6 içerik'
+  if node_for 'Waldtagebuch [DE]' >/dev/null 2>&1; then
+    printf 'The German series copy is still visible.\n' >&2
+    exit 1
+  fi
+fi
 tap 'Orman Günlüğü'
 before=$(start_count)
 tap '1. Sezon · İlk Bölüm'
@@ -271,6 +324,10 @@ pause_video
 wait_for '2. Sezon · Yeni Sezon'
 adb shell input keyevent KEYCODE_BACK
 wait_for '2. Sezon · Yeni Sezon' focused
+if [ "${TV_CHECK_LOCALIZED_CATALOG:-0}" = 1 ]; then
+  grep -F 'Opened Turkish series variant' "$evidence/fixture.log"
+  echo 'Localized catalogs, translated-name search, preserved favorites, and Turkish series playback passed.'
+fi
 
 printf 'Film, episodes, native audio and subtitle tracks, volume, player settings, fullscreen and live recovery passed.\n'
 [[ -n "$median" && "$median" -lt 5500 ]]

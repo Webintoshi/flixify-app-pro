@@ -2,119 +2,186 @@ package vip.flixify.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
+import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
-import org.videolan.libvlc.LibVLC
-import org.videolan.libvlc.Media
-import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
+@UnstableApi
 class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
   val onPlaybackState by EventDispatcher<Map<String, String>>()
+  val onFirstData by EventDispatcher<Unit>()
   val onFirstFrame by EventDispatcher<Unit>()
-  private val surface = VLCVideoLayout(context)
-  private var engine: LibVLC? = null
-  private var player: MediaPlayer? = null
-  private var media: Media? = null
-  private var source: Uri? = null
-  private var paused = false
+  val onStartup by EventDispatcher<Map<String, Any>>()
+  val onRecovered by EventDispatcher<Map<String, Long>>()
+  val onProgress by EventDispatcher<Map<String, Any>>()
+  private val container = FrameLayout(context)
+  private val vlcSurface = VLCVideoLayout(context).apply { visibility = View.GONE }
+  private val media3Surface = PlayerView(context).apply {
+    useController = false
+    isFocusable = false
+    descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+  }
+  private val events = object : VlcPlayback.Listener {
+    override fun onState(state: String) {
+      val visibleState = if (recoveringSince != null && state == "opening") "reconnecting" else state
+      if (visibleState == "error" || visibleState == "expired" || visibleState == "ended") recoveringSince = null
+      keepScreenOn = visibleState in setOf("opening", "playing", "reconnecting")
+      onPlaybackState(mapOf("state" to visibleState))
+    }
+
+    override fun onFirstData() { this@FlixifyVlcView.onFirstData(Unit) }
+    override fun onFirstFrame() {
+      recoveringSince?.let { onRecovered(SystemClock.elapsedRealtime() - it) }
+      recoveringSince = null
+      this@FlixifyVlcView.onFirstFrame(Unit)
+    }
+    override fun onStartup(stages: Map<String, Any>) {
+      this@FlixifyVlcView.onStartup(stages)
+    }
+    override fun onRecovered(elapsedMs: Long) {
+      Log.i("FlixifyVlc", "live-recovered elapsedMs=$elapsedMs")
+      this@FlixifyVlcView.onRecovered(mapOf("elapsedMs" to elapsedMs))
+    }
+    override fun onProgress(positionMs: Long, durationMs: Long, seekable: Boolean) {
+      this@FlixifyVlcView.onProgress(mapOf("positionMs" to positionMs, "durationMs" to durationMs, "seekable" to seekable))
+    }
+  }
+  private val vlc = VlcPlayback(context, vlcSurface, events)
+  private val media3 = Media3Playback(context, media3Surface, events, ::startVlcFallback)
+
+  var streamUri = ""
+  var expiresAt = 0L
+  var paused = false
+  var audioOnly = false
+  var volume = 100
+  var speed = 1f
+  var fillScreen = false
+  private var attachedUri: Uri? = null
+  private var ticket = 0
+  private var media3Active = false
+  private var recoveringSince: Long? = null
   private var disposed = false
-  private var reportedFrame = false
 
-  init { addView(surface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
-
-  private val frameCheck = object : Runnable {
-    override fun run() {
-      if (disposed || player == null || reportedFrame) return
-      if ((media?.stats?.displayedPictures ?: 0) > 0) {
-        reportedFrame = true
-        onFirstFrame(Unit)
-      } else if (!paused) postDelayed(this, 120)
+  init {
+    addView(container, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    container.addView(vlcSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    container.addView(media3Surface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      container.post { updatePlayback() }
     }
   }
 
-  fun setSource(value: String) {
-    val next = Uri.parse(value)
-    if (next == source) return
-    releasePlayer()
-    source = null
-    if (next.scheme != "http" || next.host != "tv.flixify.vip" || next.port != 8080 ||
-        next.userInfo != null || next.query != null || next.fragment != null ||
-        next.pathSegments.size != 4 || next.pathSegments.first() !in setOf("movie", "live", "series")) {
-      state("error")
+  fun updatePlayback() {
+    if (!isAttachedToWindow || disposed || container.width == 0 || container.height == 0) return
+    if (streamUri.isEmpty() || expiresAt <= 0L) {
+      if (attachedUri != null) stop()
       return
     }
-    source = next
-    startIfReady()
-  }
-
-  override fun onAttachedToWindow() { super.onAttachedToWindow(); startIfReady() }
-  override fun onDetachedFromWindow() { releasePlayer(); super.onDetachedFromWindow() }
-
-  private fun state(value: String) { onPlaybackState(mapOf("state" to value)) }
-
-  private fun startIfReady() {
-    val uri = source ?: return
-    if (!isAttachedToWindow || disposed || player != null) return
-    try {
-      val lib = LibVLC(context.applicationContext, arrayListOf("--quiet", "--stats"))
-      engine = lib
-      val current = MediaPlayer(lib)
-      player = current
-      current.attachViews(surface, null, true, false)
-      val input = Media(lib, uri)
-      media = input
-      input.setHWDecoderEnabled(true, false)
-      current.media = input
-      current.setEventListener { event ->
-        if (player !== current || disposed) return@setEventListener
-        when (event.type) {
-          MediaPlayer.Event.Playing -> {
-            state("playing"); keepScreenOn = true
-            removeCallbacks(frameCheck); post(frameCheck)
-          }
-          MediaPlayer.Event.Paused -> { state("paused"); keepScreenOn = false }
-          MediaPlayer.Event.EndReached -> { state("ended"); keepScreenOn = false; removeCallbacks(frameCheck) }
-          MediaPlayer.Event.EncounteredError -> { state("error"); keepScreenOn = false; removeCallbacks(frameCheck) }
-        }
-      }
-      if (!paused) current.play()
-    } catch (e: RuntimeException) {
-      releasePlayer()
-      state("error")
+    vlc.configure(volume, speed, fillScreen)
+    media3.configure(volume, speed, fillScreen)
+    val uri = Uri.parse(streamUri)
+    if (uri == attachedUri) {
+      if (media3Active) media3.setPaused(paused) else vlc.setPaused(paused)
+      return
+    }
+    stop()
+    val segments = uri.pathSegments
+    if (uri.scheme != "http" || uri.host != "tv.flixify.vip" || uri.port != 8080 ||
+        uri.userInfo != null || uri.query != null || uri.fragment != null ||
+        segments.size != 4 || segments.first() !in setOf("movie", "live", "series")) {
+      events.onState("error")
+      return
+    }
+    attachedUri = uri
+    val live = segments.first() == "live"
+    media3Active = !audioOnly && Media3Playback.supports(uri)
+    showActiveSurface()
+    if (!media3Active) {
+      vlc.open(uri, live, audioOnly, expiresAt, paused)
+      return
+    }
+    val requestedAt = SystemClock.elapsedRealtime()
+    val currentTicket = ticket
+    VlcPlayback.afterIdle {
+      openWhenSurfaceReady(uri, live, requestedAt, currentTicket)
     }
   }
 
-  fun setPaused(value: Boolean) {
-    if (paused == value) return
-    paused = value
-    if (value) player?.pause() else player?.play()
+  private fun openWhenSurfaceReady(uri: Uri, live: Boolean, requestedAt: Long, currentTicket: Int) {
+    if (currentTicket != ticket || !media3Active || !isAttachedToWindow) return
+    val surface = media3Surface.videoSurfaceView as? SurfaceView
+    val ready = surface != null && surface.width > 0 && surface.height > 0 && surface.holder.surface.isValid
+    if (ready) {
+      Log.i("FlixifyVlc", "Video surface ready after ${SystemClock.elapsedRealtime() - requestedAt} ms")
+      media3.open(uri, live, expiresAt, paused, requestedAt)
+    } else if (SystemClock.elapsedRealtime() - requestedAt >= 1_500L) {
+      Log.w("FlixifyVlc", "Media3 video surface unavailable width=${surface?.width} height=${surface?.height}")
+      startVlcFallback(null)
+    } else {
+      container.postOnAnimation { openWhenSurfaceReady(uri, live, requestedAt, currentTicket) }
+    }
+  }
+
+  private fun startVlcFallback(stalledAt: Long?) {
+    val uri = attachedUri ?: return
+    if (!media3Active || disposed || !isAttachedToWindow) return
+    media3Active = false
+    recoveringSince = stalledAt
+    showActiveSurface()
+    vlc.open(uri, uri.pathSegments.first() == "live", audioOnly, expiresAt, paused)
+  }
+
+  private fun showActiveSurface() {
+    val visibility = if (media3Active) View.VISIBLE else View.GONE
+    if (media3Surface.visibility != visibility) {
+      media3Surface.visibility = visibility
+      vlcSurface.visibility = if (media3Active) View.GONE else View.VISIBLE
+      measureAndLayout()
+    }
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    updatePlayback()
+  }
+
+  override fun onDetachedFromWindow() {
+    stop()
+    super.onDetachedFromWindow()
   }
 
   fun seekBy(seconds: Int) {
-    val current = player ?: return
-    if (!current.isSeekable) return
-    val end = current.length.takeIf { it > 0 } ?: Long.MAX_VALUE
-    current.setTime((current.time + seconds.coerceIn(-30, 30) * 1000L).coerceIn(0L, end))
+    if (media3Active) media3.seekBy(seconds) else vlc.seekBy(seconds)
   }
 
-  private fun releasePlayer() {
-    removeCallbacks(frameCheck)
-    val current = player
-    player = null
-    current?.setEventListener(null)
-    current?.stop()
-    current?.detachViews()
-    current?.release()
-    media?.release(); media = null
-    engine?.release(); engine = null
-    reportedFrame = false
+  fun tracks() = if (media3Active) media3.tracks() else vlc.tracks()
+
+  fun selectTrack(type: String, id: Int) =
+    if (media3Active) media3.selectTrack(type, id) else vlc.selectTrack(type, id)
+
+  fun dispose() {
+    disposed = true
+    stop()
+  }
+
+  private fun stop() {
+    ticket++
+    attachedUri = null
+    recoveringSince = null
+    media3Active = false
+    media3.close()
+    vlc.close()
     keepScreenOn = false
   }
-
-  fun dispose() { disposed = true; releasePlayer(); source = null }
 }

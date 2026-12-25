@@ -1,7 +1,23 @@
-const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const { withAndroidManifest, withAndroidStyles, withDangerousMod, withGradleProperties } = require('expo/config-plugins');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 module.exports = function tv(config) {
+  config = withGradleProperties(config, config => {
+    const key = 'expo.useLegacyPackaging';
+    config.modResults = config.modResults.filter(entry => entry.type !== 'property' || entry.key !== key);
+    // Extract the selected ABI's libraries at install time so SoLoader can use the app's native library directory.
+    config.modResults.push({ type: 'property', key, value: 'true' });
+    return config;
+  });
+  config = withAndroidStyles(config, config => {
+    for (const style of config.modResults.resources.style) {
+      const name = style.$.name;
+      if (!['AppTheme', 'Theme.App.SplashScreen'].includes(name)) continue;
+      style.item = (style.item ?? []).filter(item => item.$.name !== 'android:windowBackground');
+      style.item.push({ $: { name: 'android:windowBackground' }, _: '#090a0e' });
+    }
+    return config;
+  });
   config = withAndroidManifest(config, config => {
     const manifest = config.modResults.manifest;
     manifest['uses-feature'] = [
@@ -13,9 +29,10 @@ module.exports = function tv(config) {
     Object.assign(app.$, {'android:banner': '@drawable/tv_banner', 'android:networkSecurityConfig': '@xml/flixify_network'});
     const main = app.activity.find(a => a.$['android:name'].endsWith('MainActivity'));
     const launcher = main['intent-filter'].find(f => f.action?.some(a => a.$['android:name'] === 'android.intent.action.MAIN'));
-    const tvCategory = 'android.intent.category.LEANBACK_LAUNCHER';
-    if (!launcher.category.some(category => category.$['android:name'] === tvCategory)) {
-      launcher.category.push({$: {'android:name': tvCategory}});
+    for (const name of ['android.intent.category.DEFAULT', 'android.intent.category.LEANBACK_LAUNCHER']) {
+      if (!launcher.category.some(category => category.$['android:name'] === name)) {
+        launcher.category.push({$: {'android:name': name}});
+      }
     }
     return config;
   });

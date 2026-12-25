@@ -91,4 +91,5 @@ class Fixture(import_module("http-fixture").PlaybackFixture):
             super().do_GET()
 
 
-ThreadingHTTPServer(("127.0.0.1", 18788), Fixture).serve_forever()
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 18788), Fixture).serve_forever()
