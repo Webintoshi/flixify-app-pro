@@ -516,6 +516,9 @@ episode() {
   press RIGHT
   wait_for "$(preview_label "$((origin+10))")" focused
   photo 31-Bolum-Sahne
+  press RIGHT
+  wait_for "$(preview_label "$((origin+20))")" focused
+  photo 32-Bolum-Ileri
   press DOWN
   see 'Oynat' focused
   wait_position "$origin"
