@@ -77,7 +77,7 @@ export default function PlayerPanel({
             <Text style={styles.note}>Oynatma hızı</Text>
             <View style={styles.settingsRow}>
               {speeds.map(speed => <Action variant="pill" key={speed} title={String(speed).replace('.', ',') + '×'}
-                selected={options.speed === speed} preferred={shown && options.speed === speed}
+                selected={options.speed === speed} style={options.speed === speed && styles.chosen} preferred={shown && options.speed === speed}
                 onPress={() => changeOptions(previous => ({...previous, speed}))}/>)}
             </View>
           </>}
@@ -91,9 +91,11 @@ export default function PlayerPanel({
           </>}
           <Text style={styles.note}>Görüntü boyutu</Text>
           <View style={styles.settingsRow}>
-            <Action variant="pill" title="Ekrana sığdır" selected={!options.fillScreen} preferred={shown && live && !settingOrigin && !options.fillScreen}
+            <Action variant="pill" title="Ekrana sığdır" selected={!options.fillScreen} style={!options.fillScreen && styles.chosen}
+              preferred={shown && live && !settingOrigin && !options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: false}))}/>
-            <Action variant="pill" title="Ekranı doldur" selected={options.fillScreen} preferred={shown && live && !settingOrigin && options.fillScreen}
+            <Action variant="pill" title="Ekranı doldur" selected={options.fillScreen} style={options.fillScreen && styles.chosen}
+              preferred={shown && live && !settingOrigin && options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: true}))}/>
           </View>
         </>}
@@ -126,6 +128,7 @@ const styles = StyleSheet.create({
   list: {maxHeight: 274},
   option: {height: rowHeight, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 9},
   activeOption: {backgroundColor: '#2a2d37'},
+  chosen: {backgroundColor: '#bb1234'},
   optionFocus: {backgroundColor: '#ad1734'},
   optionTitle: {flex: 1, color: colors.text, fontSize: 16, fontWeight: '600'},
   note: {color: colors.muted, fontSize: 14},

@@ -403,6 +403,27 @@ home_previews() {
   back
 }
 
+# The first OK may only wake a hidden controller if the screenshot took a
+# long time. Only press again on the confirmed pause button or wake target.
+pause_with_remote() {
+  local attempt
+  for attempt in 1 2 3; do
+    press CENTER
+    sleep 0.5
+    if ! dump && ! dump && ! dump; then
+      record 'Could not inspect player focus after OK'
+      return 1
+    fi
+    if has 'Oynat' focused; then return 0; fi
+    if ! has 'Duraklat' focused && ! has 'Oynatıcı kontrollerini göster' focused; then
+      record 'Unexpected player focus after OK'
+      return 1
+    fi
+  done
+  record 'Player did not pause with the remote'
+  return 1
+}
+
 film() {
   local before action
   rail 'Filmler'
@@ -412,12 +433,10 @@ film() {
   wait_frame film "$before" 5500
   sleep 1.1
   photo 14-Film-Oynatici
-  pause_video
+  pause_with_remote
   photo 15-Film-Duraklatildi
   # Use the D-pad to traverse a paused timeline, then restore focus on Back.
   press RIGHT
-  # Android may use the first direction to exit touch mode after pause_video.
-  if dump && has 'Oynat' focused; then press RIGHT; fi
   see '10 saniye geri sar' focused
   press RIGHT
   see '10 saniye ileri sar' focused
@@ -452,7 +471,7 @@ episode() {
   wait_frame episode "$before" 5500
   sleep 1
   photo 18-Dizi-Oynatici
-  pause_video
+  pause_with_remote
   tap_here 'Sezonlar ve bölümler'
   see '1. Sezon · İkinci Bölüm' clickable
   photo 19-Dizi-Bolumler

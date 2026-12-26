@@ -52,8 +52,8 @@ const GuideCard = memo(function GuideCard({item, program, artwork, range, progre
     style={focused => [s.card, focused && s.bright]}>
     {showArt && <>
       <Image source={{uri: artwork}} resizeMode="cover" resizeMethod="resize" accessible={false} fadeDuration={0}
-        style={StyleSheet.absoluteFill} onError={() => setFailed(artwork)}/>
-      <Image source={shade} accessible={false} resizeMode="stretch" style={StyleSheet.absoluteFill}/>
+        style={[s.cover, s.art]} onError={() => setFailed(artwork)}/>
+      <Image source={shade} accessible={false} resizeMode="stretch" style={s.cover}/>
     </>}
     <View style={s.cardTop}>
       <StationLogo item={item}/>
@@ -161,6 +161,10 @@ const s = StyleSheet.create({
   guide: {height: 133, marginHorizontal: 30},
   list: {height: 133},
   card: {height: 131, backgroundColor: '#1b1e27', borderRadius: 10, padding: 12, justifyContent: 'space-between', overflow: 'hidden'},
+  // Set explicit image dimensions so the narrow gradient asset also covers
+  // the full card on Android instead of taking its intrinsic width.
+  cover: {position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'},
+  art: {opacity: 0.72},
   bright: {backgroundColor: '#303542'},
   focus: {borderColor: '#fff', borderWidth: 3, padding: 11},
   cardTop: {flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
