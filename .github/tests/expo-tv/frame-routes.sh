@@ -63,4 +63,26 @@ frame_comparison() {
   frame_block 2 current
   frame_block 3 current
   frame_block 4 previous
+  # A route can finish on the right item even when a pair of intermediate
+  # keys was lost. Reject incomplete or out-of-order samples after capture.
+  python3 - "$evidence/routes" <<'CHECK'
+from pathlib import Path
+import sys
+
+folder = Path(sys.argv[1])
+channels = ['Kanal D', 'Star TV', 'ATV', 'Star TV', 'Kanal D', 'TRT 1']
+expected = {
+    'home': channels,
+    'live': channels,
+    'guide': ['Kanal ' + name for name in channels],
+    'player': ['Sonraki kanal', 'Mini rehber', 'Oynatıcı ayarları', 'Mini rehber', 'Sonraki kanal', 'Duraklat'],
+}
+for block, variant in enumerate(('previous', 'current', 'current', 'previous'), 1):
+    for page, targets in expected.items():
+        for cycle in range(1, 6):
+            path = folder / f'{block}-{variant}-{page}-{cycle}.focus'
+            if path.read_text().splitlines() != targets:
+                sys.exit(f'Unexpected focus order in {path.name}')
+print('Verified all 480 remote focus changes')
+CHECK
 }
