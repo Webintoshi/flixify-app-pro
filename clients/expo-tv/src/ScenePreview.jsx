@@ -1,6 +1,6 @@
 import React, {useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {ActivityIndicator, BackHandler, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
-import {clock, matchesPreview, sceneLeft, scenePosition} from './scenePreview.mjs';
+import {clock, matchesPreview, previewKeys, sceneLeft, scenePosition} from './scenePreview.mjs';
 
 const shade = require('../assets/player/overlay.png');
 
@@ -16,6 +16,7 @@ const ScenePreview = React.forwardRef(function ScenePreview({
   const [picture, setPicture] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
+  const [keyStep] = useState(previewKeys);
   const seeking = useRef(false);
   const alive = useRef(true);
   const cache = useRef(new Map());
@@ -90,10 +91,9 @@ const ScenePreview = React.forwardRef(function ScenePreview({
     setPosition(next);
   }
   useTVEventHandler(event => {
-    if (Number(event.eventKeyAction) === 0) return;
-    if (event.eventType === 'left') move(-10000);
-    if (event.eventType === 'right') move(10000);
-    if (event.eventType === 'down') cancel();
+    const delta = keyStep(event.eventType, event.eventKeyAction, performance.now());
+    if (delta) move(delta);
+    if (event.eventType === 'down' && Number(event.eventKeyAction) !== 0) cancel();
   });
 
   async function commit() {

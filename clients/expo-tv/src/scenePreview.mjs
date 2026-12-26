@@ -23,3 +23,23 @@ export function clock(milliseconds) {
   const tail = String(seconds % 60).padStart(2, '0');
   return hours ? hours + ':' + minutes + ':' + tail : minutes + ':' + tail;
 }
+
+// Android sends a DOWN, zero or more repeat DOWNs, then one UP. Other
+// remotes may send only the release. React immediately without double stepping.
+export function previewKeys() {
+  let held = null;
+  let lastMove = 0;
+  return (type, action, now) => {
+    const step = type === 'left' ? -10000 : type === 'right' ? 10000 : 0;
+    if (!step) return 0;
+    if (Number(action) !== 0) {
+      const alreadyMoved = held === type;
+      held = null;
+      return alreadyMoved ? 0 : step;
+    }
+    if (held === type && now - lastMove < 125) return 0;
+    held = type;
+    lastMove = now;
+    return step;
+  };
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {canPreview, clock, matchesPreview, sceneLeft, scenePosition} from './scenePreview.mjs';
+import {canPreview, clock, matchesPreview, previewKeys, sceneLeft, scenePosition} from './scenePreview.mjs';
 
 test('a preview is offered only for a playing or paused seekable video', () => {
   const progress = {durationMs: 75000, seekable: true};
@@ -36,4 +36,17 @@ test('discard stale images after movement, re-entry or a change of source', () =
   assert.ok(!matchesPreview(event, 42, 9, 3500));
   assert.ok(!matchesPreview(event, 42, 10, 13500));
   assert.ok(!matchesPreview(event, 43, 9, 13500));
+});
+
+test('single taps and held arrows move once per step, including release-only remotes', () => {
+  const key = previewKeys();
+  assert.equal(key('right', 0, 1), 10000);
+  assert.equal(key('right', 1, 26), 0);
+  assert.equal(key('left', 0, 100), -10000);
+  assert.equal(key('left', 0, 170), 0);
+  assert.equal(key('left', 0, 225), -10000);
+  assert.equal(key('left', 1, 250), 0);
+  assert.equal(key('right', 1, 300), 10000);
+  assert.equal(key('left', undefined, 400), -10000);
+  assert.equal(key('down', 1, 425), 0);
 });

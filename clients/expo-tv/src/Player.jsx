@@ -1,4 +1,4 @@
-import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, AppState, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
 import {requireNativeView} from 'expo';
 import {TvControl} from './browseControls';
@@ -76,6 +76,22 @@ function Control({icon, label, onPress, onFocus, preferred, disabled, compact, .
   </TvControl>;
 }
 
+// D-pad moves only need to repaint the two focus rings and the text between
+// them. Keep the caption update local even when the video has a large guide.
+const ControlCaption = React.forwardRef(function ControlCaption({target, compact, playLabel, previewable}, ref) {
+  const [label, setLabel] = useState(() => {
+    if (target === 'previous') return 'Önceki kanal';
+    if (target === 'next') return 'Sonraki kanal';
+    return target === 'play' ? 'play' : '';
+  });
+  useImperativeHandle(ref, () => setLabel, []);
+  const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
+  const hasButtonText = !compact && (label === 'play' || label === 'guide');
+  return <Text numberOfLines={1} style={styles.controlLabel}>
+    {previewable && label === 'play' && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
+  </Text>;
+});
+
 function channelFocus(previous, canGoBack, canGoForward) {
   if ((previous === 'previous' && canGoBack) || (previous === 'next' && canGoForward)) return previous;
   return canGoForward ? 'next' : canGoBack ? 'previous' : 'play';
@@ -106,7 +122,7 @@ export default function Player({
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState('opening');
   const [progress, setProgress] = useState(initialProgress);
-  const [label, setLabel] = useState('');
+  const caption = useRef(null);
   const [focusTarget, setFocusTarget] = useState('play');
   const [showTools, setShowTools] = useState(true);
   const [immersive, setImmersive] = useState(false);
@@ -125,7 +141,6 @@ export default function Player({
     setPaused(false);
     setStatus('opening');
     setProgress(initialProgress);
-    setLabel(target === 'previous' ? 'Önceki kanal' : target === 'next' ? 'Sonraki kanal' : '');
     setFocusTarget(target);
     setShowTools(true);
     setImmersive(false);
@@ -202,8 +217,8 @@ export default function Player({
       preferred={!disabled && id === (terminal ? (status === 'expired' ? 'back' : 'play') : focusTarget)}
       onFocus={() => {
         lastControl.current = id;
-        setFocusTarget(null);
-        setLabel(id === 'play' || id === 'guide' ? id : title);
+        if (focusTarget) setFocusTarget(null);
+        caption.current?.(id === 'play' || id === 'guide' ? id : title);
         scheduleHide();
       }}
       onPress={() => {
@@ -213,9 +228,6 @@ export default function Player({
         action();
       }}/>;
   }
-
-  const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
-  const hasButtonText = !compact && (label === 'play' || label === 'guide');
 
   async function openPanel(mode) {
     const operation = ++trackOperation.current;
@@ -280,7 +292,6 @@ export default function Player({
     setPaused(false);
     setProgress(initialProgress);
     setFocusTarget('play');
-    setLabel('play');
   }
 
   function fullscreen() {
@@ -346,7 +357,7 @@ export default function Player({
               paused={paused} terminal={terminal} compact={compact}/>
           : <>
             <View style={styles.heading}>
-              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}{paused && !terminal ? '   ·   DURAKLATILDI' : ''}</Text>
+              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}{paused && !terminal ? '   ·   DURAKLATILDI' : ''}{compact && previewable ? '    ↑ Sahne önizlemesi' : ''}</Text>
               <Text numberOfLines={2} style={[styles.title, compact && styles.smallTitle]}>{title}</Text>
             </View>
             {progress.durationMs > 0 && <PlayerTimeline start={clock(progress.positionMs)} end={clock(progress.durationMs)}
@@ -368,9 +379,8 @@ export default function Player({
           {live
             ? button('guide', 'guide', 'Mini rehber', () => openPanel('guide'), !canBrowse || status === 'expired')
             : button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
-          <Text numberOfLines={1} style={styles.controlLabel}>
-            {previewable && (!label || label === 'play') && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
-          </Text>
+          <ControlCaption key={request.id} ref={caption} target={focusTarget} compact={compact}
+            playLabel={playLabel} previewable={previewable}/>
           {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
           {kind === 'episode' && button('episodes', 'episodes', 'Sezonlar ve bölümler', () => openPanel('episodes'))}
