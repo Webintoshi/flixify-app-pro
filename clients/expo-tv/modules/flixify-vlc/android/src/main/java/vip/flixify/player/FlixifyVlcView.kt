@@ -197,7 +197,6 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
 
   fun requestPreview(positionMs: Double, id: Double, requestId: Double) {
     if (id != activeMeasurement || !positionMs.isFinite() || !requestId.isFinite()) return
-    cancelPreview()
     val source = attachedSource ?: return
     val duration = seekableDuration(id)
     if (duration <= 0L) return

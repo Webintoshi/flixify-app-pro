@@ -67,6 +67,10 @@ internal class Media3Playback(
 
   private class UntrustedMedia : java.io.IOException("Invalid media origin")
 
+  private class VodSeek(val targetMs: Long, val durationMs: Long, val startedAt: Long, val retry: Boolean) {
+    @Volatile var frameSeen = false
+  }
+
   private class Session(val media: MediaItem, val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
     val firstDataAt = AtomicLong(-1L)
     val lastDataAt = AtomicLong(requestedAt)
@@ -81,6 +85,7 @@ internal class Media3Playback(
     var watchFrom = requestedAt
     var seekable = false
     var positionMs = 0L
+    var seek: VodSeek? = null
   }
 
   private val clock = Handler(Looper.getMainLooper())
@@ -136,6 +141,8 @@ internal class Media3Playback(
       return
     }
     player = exo
+    // Keep the displayed frame during VOD re-preparation, never across sessions.
+    view.setKeepContentOnPlayerReset(!live)
     view.player = exo
     if (reused == null) exo.addAnalyticsListener(object : AnalyticsListener {
       override fun onVideoDecoderInitialized(
@@ -153,7 +160,7 @@ internal class Media3Playback(
     )
     exo.setHandleAudioBecomingNoisy(true)
     exo.volume = volume
-    exo.setVideoFrameMetadataListener { _, _, _, _ -> source.lastFrameAt.set(SystemClock.elapsedRealtime()) }
+    observeFrames(exo, source)
     if (!source.live) exo.setPlaybackSpeed(speed)
     source.positionMs = if (live) 0L else initialPositionMs
     val events = object : Player.Listener {
@@ -208,7 +215,7 @@ internal class Media3Playback(
         when {
           generateSequence<Throwable>(error) { it.cause }.any { it is UntrustedMedia } -> fail()
           response?.responseCode == 401 || response?.responseCode == 403 -> fail()
-          source.hasFrame && (source.live || error.cause is java.io.IOException) ->
+          source.seek != null || source.hasFrame && (source.live || error.cause is java.io.IOException) ->
             scheduleRecovery("error-${error.errorCode}")
           !source.hasFrame -> switchToVlc("error-${error.errorCode}")
           else -> fail()
@@ -216,8 +223,10 @@ internal class Media3Playback(
       }
       private fun scheduleRecovery(reason: String) {
         // Player calls its error listener just before transitioning to idle.
+        val seek = source.seek
         clock.post {
-          if (session === source && exo.playWhenReady) recover(exo, source, reason)
+          if (session !== source || source.seek !== seek) return@post
+          if (seek != null || exo.playWhenReady) recover(exo, source, reason)
         }
       }
     }
@@ -275,6 +284,24 @@ internal class Media3Playback(
         return
       }
       val now = SystemClock.elapsedRealtime()
+      // A paused seek must still produce a video frame. READY and currentPosition
+      // can both advance while a decoder is showing the previous frame.
+      val seek = source.seek
+      if (seek != null) {
+        val timeout = if (seek.retry) VOD_STALL_TIMEOUT_MS else FIRST_FRAME_TIMEOUT_MS
+        if (exo.playbackState == Player.STATE_ENDED ||
+          seek.frameSeen && exo.playbackState == Player.STATE_READY) {
+          source.seek = null
+          source.watchFrom = now
+          publishState(exo, source)
+          reportProgress(exo, source)
+          source.reportedAt = now
+        } else if (now - seek.startedAt >= timeout) {
+          recover(exo, source, "seek-timeout")
+        }
+        if (session === source) clock.postDelayed(this, if (source.seek == null) 250L else 75L)
+        return
+      }
       val watching = exo.playWhenReady && exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
       if (!watching) source.watchFrom = now
       if (watching && !source.hasFrame) {
@@ -322,13 +349,25 @@ internal class Media3Playback(
   }
 
   private fun recover(exo: ExoPlayer, source: Session, reason: String) {
-    if (session !== source || !exo.playWhenReady) return
+    if (session !== source || (!exo.playWhenReady && source.seek == null)) return
     if (source.expiresAt <= System.currentTimeMillis()) {
       close()
       state("expired")
       return
     }
     val now = SystemClock.elapsedRealtime()
+    val seek = source.seek
+    if (seek != null) {
+      if (seek.retry) return fail()
+      // Reopen once at the actual user target, not the (possibly moving) audio clock.
+      val retry = VodSeek(seek.targetMs, seek.durationMs, now, true)
+      source.seek = retry
+      Log.i(TAG, "retry engine=media3 reason=$reason live=false")
+      exo.stop()
+      observeFrames(exo, source, retry)
+      prepare(exo, source, retry.targetMs)
+      return
+    }
     val since = source.recoveryAt ?: maxOf(source.lastFrameAt.get(), source.watchFrom)
     // A proven stream gets one fresh connection. Don't loop on a broken source.
     if (!source.hasFrame || source.recoveryAt != null || source.resumedAt?.let { now - it < STABLE_WINDOW_MS } == true) {
@@ -379,7 +418,8 @@ internal class Media3Playback(
       exo.playbackState == Player.STATE_ENDED && !source.live -> "ended"
       !exo.playWhenReady -> "paused"
       source.recoveryAt != null && source.live -> "reconnecting"
-      source.recoveryAt != null || source.hasFrame && exo.playbackState == Player.STATE_BUFFERING -> "buffering"
+      source.seek != null || source.recoveryAt != null ||
+        source.hasFrame && exo.playbackState == Player.STATE_BUFFERING -> "buffering"
       source.hasFrame -> "playing"
       else -> "opening"
     })
@@ -417,26 +457,47 @@ internal class Media3Playback(
     val source = session ?: return 0L
     val exo = player ?: return 0L
     if (source.live || !source.hasFrame || source.recoveryAt != null ||
-      source.expiresAt <= System.currentTimeMillis() || !exo.isCurrentMediaItemSeekable) return 0L
-    return exo.duration.coerceAtLeast(0L)
+      source.expiresAt <= System.currentTimeMillis()) return 0L
+    source.seek?.let { return it.durationMs }
+    return if (exo.isCurrentMediaItemSeekable) exo.duration.coerceAtLeast(0L) else 0L
+  }
+
+  private fun observeFrames(exo: ExoPlayer, source: Session, seek: VodSeek? = null) {
+    // The renderer runs on the playback thread. Each command gets its own
+    // acknowledgement object so an old callback cannot complete a newer seek.
+    exo.setVideoFrameMetadataListener { presentationUs, _, _, _ ->
+      source.lastFrameAt.set(SystemClock.elapsedRealtime())
+      if (seek != null && !seek.frameSeen &&
+        presentationUs / 1_000L in (seek.targetMs - 1_500L)..(seek.targetMs + 1_500L)) {
+        seek.frameSeen = true
+      }
+    }
   }
 
   fun seekTo(positionMs: Long): Boolean {
     val exo = player ?: return false
     val source = session ?: return false
-    if (positionMs !in 0L until seekableDuration()) return false
-    source.watchFrom = SystemClock.elapsedRealtime()
+    val duration = seekableDuration()
+    if (positionMs !in 0L until duration) return false
+    if ((source.seek?.targetMs ?: exo.currentPosition) == positionMs) return true
+    val now = SystemClock.elapsedRealtime()
+    val seek = VodSeek(positionMs, duration, now, false)
+    source.seek = seek
+    source.watchFrom = now
+    source.positionMs = positionMs
+    observeFrames(exo, source, seek)
     exo.seekTo(positionMs)
-    reportProgress(exo, source)
+    publishState(exo, source)
+    listener.onProgress(positionMs, duration, true)
     return true
   }
 
   fun seekBy(seconds: Int) {
     val exo = player ?: return
-    if (session?.live != false || !exo.isCurrentMediaItemSeekable) return
-    val end = exo.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-    session?.watchFrom = SystemClock.elapsedRealtime()
-    exo.seekTo((exo.currentPosition + seconds.coerceIn(-30, 30) * 1_000L).coerceIn(0L, end))
+    val duration = seekableDuration()
+    if (duration <= 0L) return
+    val from = session?.seek?.targetMs ?: exo.currentPosition
+    seekTo((from + seconds.coerceIn(-30, 30) * 1_000L).coerceIn(0L, duration - 1L))
   }
 
   fun configure(level: Int, rate: Float, fill: Boolean) {
@@ -514,6 +575,7 @@ internal class Media3Playback(
     detachSession()
     val exo = player ?: return
     player = null
+    view.setKeepContentOnPlayerReset(false)
     view.player = null
     exo.release()
   }

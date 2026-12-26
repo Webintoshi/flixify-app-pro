@@ -2,6 +2,7 @@ import React, {useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef,
 import {ActivityIndicator, AppState, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
 import {requireNativeView} from 'expo';
 import {TvControl} from './browseControls';
+import useSceneSeek from './useSceneSeek';
 import ScenePreview from './ScenePreview';
 import {canPreview, clock} from './scenePreview.mjs';
 import PlayerTimeline from './PlayerTimeline';
@@ -59,20 +60,20 @@ function Control({icon, label, onPress, onFocus, preferred, disabled, compact, .
   const seconds = icon === 'rewind' || icon === 'forward';
   const play = icon === 'play' || icon === 'pause' || icon === 'retry';
   const guide = icon === 'guide';
-  const expanded = !compact && (play || guide);
+  const expanded = !compact && guide;
   return <TvControl label={label} preferred={preferred} disabled={disabled} focusable={!disabled}
-    onPress={onPress} onFocus={onFocus}
+    onPress={onPress} onFocus={onFocus} focusStyle={styles.focused}
     style={focused => [styles.control, compact && styles.compact, expanded && styles.pill, play && styles.primary, focused && styles.focused]} {...props}>
     {focused => {
-      const tintColor = focused ? '#101117' : '#fff';
+      const tintColor = focused ? '#0a0b0d' : '#fff';
       return <>
         <Image source={icons[icon]} accessible={false} resizeMode="contain"
           style={[styles.icon, {tintColor}]}/>
         {seconds && <Text accessible={false} style={[styles.seconds, {color: tintColor}]}>10</Text>}
         {expanded && <Text numberOfLines={1} style={[styles.buttonLabel, {color: tintColor}]}>
-          {icon === 'pause' ? 'Duraklat' : label}
+          {label}
         </Text>}
-        {expanded && guide && <Image source={require('../assets/browse/down.png')} accessible={false}
+        {expanded && <Image source={require('../assets/browse/down.png')} accessible={false}
           style={[styles.arrow, {tintColor}]}/>}
       </>;
     }}
@@ -89,10 +90,10 @@ const ControlCaption = React.forwardRef(function ControlCaption({target, compact
   });
   useImperativeHandle(ref, () => setLabel, []);
   const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
-  const hasButtonText = !compact && (label === 'play' || label === 'guide');
+  const hasButtonText = !compact && label === 'guide';
   return <View style={styles.captionSlot} pointerEvents="none">
     <Text numberOfLines={1} style={styles.controlLabel}>
-      {previewable && label === 'play' && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
+      {previewable && label === 'play' && !compact ? '↑  Sahne seç' : !hasButtonText && focusCaption}
     </Text>
   </View>;
 });
@@ -162,15 +163,47 @@ export default function Player({
   const buffering = status === 'buffering' && !paused;
   const playLabel = terminal ? 'Tekrar aç' : paused ? 'Oynat' : waiting ? 'Açılırken duraklat' : 'Duraklat';
   const canHide = status === 'playing' && !paused && !panel;
-  const visible = terminal || waiting || buffering || (!immersive && (!canHide || showTools));
+  // A quick seek can momentarily report paused and buffering before playing.
+  // Keep a hidden toolbar hidden through that transition.
+  const visible = terminal || waiting || (live && buffering) || (!immersive && (paused || showTools));
+  const [showBuffering, setShowBuffering] = useState(false);
+  useEffect(() => {
+    if (!buffering) {
+      setShowBuffering(false);
+      return;
+    }
+    const delay = setTimeout(() => setShowBuffering(true), 650);
+    return () => clearTimeout(delay);
+  }, [buffering, measurementId]);
+  const loading = waiting || (buffering && (live || showBuffering));
 
   const previewable = canPreview({live, audioOnly, status, progress});
   const previewOpen = panel === 'preview';
   const effectivePause = paused || previewOpen;
+  const scrub = useSceneSeek({
+    measurementId, surface, progress:progressRef,
+    allowed:() => !panel && canPreview({live, audioOnly, status, progress:progressRef.current}),
+    enter:() => {
+      clearTimeout(timer.current);
+      setProgress(progressRef.current);
+      openPanel('preview');
+    },
+    leave:(positionMs, quick, fromHold) => {
+      if (positionMs != null) {
+        lastPosition.current = positionMs;
+        progressRef.current = {...progressRef.current, positionMs};
+      }
+      // A held direction may have moved native focus before long-press
+      // detection. OK after a paused scrub should resume, not skip again.
+      if (fromHold) lastControl.current = 'play';
+      closePanel();
+      if (quick && !paused) setShowTools(false);
+    },
+  });
 
   function scheduleHide() {
     clearTimeout(timer.current);
-    if (canHide) timer.current = setTimeout(() => setShowTools(false), 7000);
+    if (canHide) timer.current = setTimeout(() => setShowTools(false), 4300);
   }
 
   function reveal() {
@@ -194,12 +227,13 @@ export default function Player({
   }, []);
 
   useTVEventHandler(event => {
+    if ((!panel || previewOpen) && scrub.handle(event, !visible)) return;
+    if (previewOpen && event.eventType === 'down' && Number(event.eventKeyAction) !== 0) scrub.cancel();
     if (panel) return;
     // Android may emit both ACTION_DOWN and ACTION_UP. Switch once on release.
     if (Number(event.eventKeyAction) === 0) return;
     if (event.eventType === 'up' && canPreview({live, audioOnly, status, progress: progressRef.current})) {
-      reveal();
-      openPanel('preview');
+      scrub.open();
     } else if (canBrowse && status !== 'expired' && (event.eventType === 'down' || event.eventType === 'longDown')) {
       reveal();
       openPanel('guide');
@@ -256,8 +290,8 @@ export default function Player({
 
   useEffect(() => {
     if (panel === 'guide' && (!canBrowse || status === 'expired')) closePanel();
-    if (panel === 'preview' && (terminal || !progress.seekable)) closePanel();
-  }, [panel, canBrowse, status, terminal, progress.seekable]);
+    if (panel === 'preview' && (terminal || !progress.seekable)) scrub.cancel();
+  }, [panel, canBrowse, status, terminal, progress.seekable, scrub.cancel]);
 
   function closePanel() {
     trackOperation.current++;
@@ -305,7 +339,7 @@ export default function Player({
     if (seekable && positionMs >= 0 && positionMs < durationMs) lastPosition.current = positionMs;
     progressRef.current = {positionMs, durationMs, seekable};
     // Keep exact time for reopening, without redrawing hidden controls.
-    if (!visible || (panel && !previewOpen)) return;
+    if (!visible || panel) return;
     setProgress(previous => previous.seekable === seekable && previous.durationMs === durationMs &&
       Math.floor(previous.positionMs / 1000) === Math.floor(positionMs / 1000)
       ? previous : {positionMs, durationMs, seekable});
@@ -361,12 +395,15 @@ export default function Player({
             </View>
           : <>
             <View style={styles.heading}>
-              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}{paused && !terminal ? '   ·   DURAKLATILDI' : ''}{compact && previewable ? '    ↑ Sahne önizlemesi' : ''}</Text>
-              <Text numberOfLines={2} style={[styles.title, compact && styles.smallTitle]}>{title}</Text>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, compact && styles.smallTitle]}>{title}</Text>
+              {progress.durationMs > 0 && <View style={styles.clock}>
+                <Text style={styles.elapsed}>{clock(progress.positionMs)}</Text>
+                <Text style={styles.duration}> / {clock(progress.durationMs)}</Text>
+              </View>}
             </View>
             {progress.durationMs > 0 && <PlayerTimeline start={clock(progress.positionMs)} end={clock(progress.durationMs)}
               width={Math.max(0, Math.min(100, progress.positionMs * 100 / progress.durationMs)) + '%'}
-              seekable={progress.seekable}/>}
+              seekable={progress.seekable} inlineTimes={false}/>}
           </>}
         <View style={[styles.controls, compact && styles.tight]}>
           {terminal
@@ -376,8 +413,8 @@ export default function Player({
             {button('previous', 'previous', 'Önceki kanal', previousChannel, !previousChannel)}
             {button('next', 'next', 'Sonraki kanal', nextChannel, !nextChannel)}
           </> : <>
-            {button('rewind', 'rewind', '10 saniye geri sar', () => surface.current?.seekBy(-10), !progress.seekable || terminal)}
-            {button('forward', 'forward', '10 saniye ileri sar', () => surface.current?.seekBy(10), !progress.seekable || terminal)}
+            {button('rewind', 'rewind', '10 saniye geri sar', () => scrub.skip(-10000), !previewable)}
+            {button('forward', 'forward', '10 saniye ileri sar', () => scrub.skip(10000), !previewable)}
             {kind === 'episode' && button('next', 'next', 'Sonraki bölüm', nextEpisode, !nextEpisode || status === 'expired')}
           </>}
           {live
@@ -394,19 +431,17 @@ export default function Player({
         </View>
       </View>
     </>}
-    {(waiting || buffering || terminal) && <View pointerEvents="none" style={styles.messageArea}>
-      {(waiting || buffering) && <ActivityIndicator color="#f6f6f8"/>}
-      <Text accessibilityLiveRegion="polite" style={styles.message}>{status === 'opening' ? title + ' açılıyor…' : messages[status]}</Text>
+    {(loading || terminal) && <View pointerEvents="none" style={styles.messageArea}>
+      {loading && <ActivityIndicator color="#f6f6f8"/>}
+      {(!buffering || live) && <Text accessibilityLiveRegion="polite" style={styles.message}>
+        {status === 'opening' ? 'Açılıyor…' : messages[status]}
+      </Text>}
     </View>}
     {panel === 'guide' && canBrowse && status !== 'expired' && <PlayerGuide
       channels={channels} channelIndex={channelIndex} chooseChannel={chooseChannel}
       guideFor={guideFor} requestGuide={requestGuide} close={closePanel}/>}
-    {previewOpen && !terminal && <ScenePreview ref={preview} surface={surface} serial={serial}
-      measurementId={measurementId} initial={progress.positionMs} duration={progress.durationMs}
-      close={closePanel} onSeek={positionMs => {
-        lastPosition.current = positionMs;
-        progressRef.current = {...progressRef.current, positionMs};
-      }}/>}
+    {previewOpen && scrub.view && !terminal && <ScenePreview ref={preview} surface={surface} serial={serial}
+      measurementId={measurementId} view={scrub.view} close={scrub.cancel} commit={scrub.commit}/>}
     {panel && panel !== 'guide' && !previewOpen && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
       openPanel={openPanel} settingOrigin={settingOrigin} tracksDisabled={terminal || waiting}
       tracks={tracks} selectTrack={selectTrack} tracksLoading={tracksLoading} trackError={trackError}
@@ -418,25 +453,28 @@ export default function Player({
 const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#000'},
   surface: StyleSheet.absoluteFill,
-  heading: {gap: 3},
-  eyebrow: {fontSize: 13, fontWeight: '700', letterSpacing: 1.4, color: '#e1e2e7'},
-  title: {color: '#fff', fontSize: 31, lineHeight: 37, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 5},
-  smallTitle: {fontSize: 24, lineHeight: 29},
+  heading: {flexDirection:'row', alignItems:'center', gap:22, justifyContent:'space-between'},
+  title: {flexShrink:1, color:'#fff', fontSize:18, lineHeight:23, fontWeight:'600', letterSpacing:-0.2,
+    textShadowColor:'#0009', textShadowRadius:4},
+  smallTitle: {fontSize:16, lineHeight:21},
+  clock: {flexDirection:'row', alignItems:'center'},
+  elapsed: {color:'#fff', fontWeight:'600', fontSize:13, fontVariant:['tabular-nums']},
+  duration: {color:'#d3d4d9', fontSize:13, fontVariant:['tabular-nums']},
   messageArea: {...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', gap: 10},
   message: {color: '#faf6fa', fontSize: 17, backgroundColor: 'rgba(16,12,17,0.76)', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8},
-  bottom: {position: 'absolute', left: 36, right: 36, bottom: 25, gap: 14},
+  bottom: {position: 'absolute', left: '4.5%', right: '4.5%', bottom: 25, gap: 13},
   narrow: {left: 24, right: 24, bottom: 19, gap: 10},
-  shade: {position: 'absolute', bottom: 0, width: '100%', height: 312, maxHeight: '90%'},
-  controls: {flexDirection: 'row', alignItems: 'center', gap: 9},
+  shade: {position: 'absolute', bottom: 0, width: '100%', height: 248, maxHeight: '90%'},
+  controls: {flexDirection: 'row', alignItems: 'center', gap: 8},
   tight: {gap: 4},
   control: {
-    width: 43, height: 43, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#ffffff19',
+    width: 40, height: 40, borderRadius: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'transparent',
   },
   compact: {width: 35, height: 35, flexShrink: 1},
   pill: {width: 139, gap: 7},
-  primary: {backgroundColor: '#da1238'},
-  focused: {backgroundColor: '#fff'},
+  primary: {backgroundColor: '#ffffff29'},
+  focused: {backgroundColor:'#fff', borderColor:'#fff'},
   icon: {width: 22, height: 22},
   arrow: {width: 13, height: 13},
   buttonLabel: {fontSize: 15, fontWeight: '700', flexShrink: 1},
@@ -445,5 +483,5 @@ const styles = StyleSheet.create({
   compactProgram: {gap: 10},
   // A caption change must not affect the positions of the surrounding targets.
   captionSlot: {flex: 1, alignSelf: 'stretch'},
-  controlLabel: {...StyleSheet.absoluteFill, textAlignVertical: 'center', textAlign: 'center', color: '#f4f4f6', fontSize: 14, fontWeight: '500'},
+  controlLabel: {...StyleSheet.absoluteFill, textAlignVertical: 'center', textAlign: 'center', color: '#e1e2e6', fontSize: 13, fontWeight: '500'},
 });

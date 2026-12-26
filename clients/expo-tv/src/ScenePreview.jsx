@@ -1,144 +1,118 @@
 import React, {useEffect, useImperativeHandle, useRef, useState} from 'react';
-import {ActivityIndicator, BackHandler, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
-import {clock, matchesPreview, previewKeys, sceneLeft, scenePosition} from './scenePreview.mjs';
+import {BackHandler, Image, Pressable, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {clock, matchesPreview, sceneLeft} from './scenePreview.mjs';
 
 const shade = require('../assets/player/overlay.png');
 
-// The cursor belongs to this overlay. Only OK may move the underlying player.
+// One extraction in flight. While the key is held, coalesce queued positions
+// to the most recent one so the retriever actually finishes rendering frames.
 const ScenePreview = React.forwardRef(function ScenePreview({
-  surface, measurementId, serial, initial, duration, close, onSeek,
+  surface, measurementId, serial, view, close, commit,
 }, ref) {
   const {width, height} = useWindowDimensions();
-  const inset = width < 740 ? 24 : 36;
+  const inset = Math.max(24, Math.round(width * .045));
   const track = width - 2 * inset;
-  const frame = Math.round(Math.min(232, width * 0.285, (height - 126) * 16 / 9));
-  const [position, setPosition] = useState(() => scenePosition(initial, duration));
+  const frame = Math.round(Math.min(222, width * .225, (height - 120) * 16 / 9));
+  const {position, duration, delta, released, quick, committing, error} = view;
+  const [candidate, setCandidate] = useState(null);
   const [picture, setPicture] = useState(null);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState(false);
-  const [keyStep] = useState(previewKeys);
-  const seeking = useRef(false);
-  const alive = useRef(true);
-  const cache = useRef(new Map());
-  const active = useRef(null);
-  const cursor = useRef(position);
-
-  function cancel() {
-    if (!seeking.current) close();
-  }
-  useEffect(() => {
-    const player = surface.current;
-    alive.current = true;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      cancel();
-      return true;
-    });
-    return () => {
-      alive.current = false;
-      active.current = null;
-      back.remove();
-      player?.cancelPreview().catch(() => {});
-    };
-  }, [surface]);
-
-  useImperativeHandle(ref, () => ({
-    receive(event) {
-      if (!matchesPreview(event, measurementId, active.current, cursor.current)) return;
-      active.current = null;
-      if (event.image) {
-        const images = cache.current;
-        if (images.size >= 8) images.delete(images.keys().next().value);
-        images.set(cursor.current, event.image);
-      }
-      setPicture(event.image || '');
-    },
-  }), [measurementId]);
-
-  useEffect(() => {
-    const hit = cache.current.get(position);
-    if (hit) {
-      setPicture(hit);
-      return;
-    }
-    const id = ++serial.current;
-    const fallback = () => {
-      if (active.current !== id) return;
-      active.current = null;
-      setPicture('');
-    };
-    const timer = setTimeout(() => {
-      active.current = id;
-      if (!surface.current) return fallback();
-      surface.current.requestPreview(position, measurementId, id).catch(fallback);
-    }, 180);
-    const timeout = setTimeout(fallback, 6000);
-    return () => {
-      active.current = null;
-      clearTimeout(timer);
-      clearTimeout(timeout);
-    };
-  }, [surface, measurementId, serial, position]);
-
-  function move(delta) {
-    if (seeking.current) return;
-    const next = scenePosition(cursor.current, duration, delta);
-    if (next === cursor.current) return;
-    cursor.current = next;
-    active.current = null;
-    setError(false);
-    setPicture(null);
-    setLoaded(false);
-    setPosition(next);
-  }
-  useTVEventHandler(event => {
-    const delta = keyStep(event.eventType, event.eventKeyAction, performance.now());
-    if (delta) move(delta);
-    if (event.eventType === 'down' && Number(event.eventKeyAction) !== 0) cancel();
-  });
-
-  async function commit() {
-    if (seeking.current) return;
-    seeking.current = true;
-    const target = cursor.current;
-    const ok = await surface.current?.seekTo(target, measurementId).catch(() => false);
-    if (!alive.current) return;
-    if (ok) {
-      onSeek(target);
-      close();
-    } else {
-      seeking.current = false;
-      setError(true);
-    }
-  }
-
+  const [unavailable, setUnavailable] = useState(null);
+  const queue = useRef(null);
+  const moving = !!delta && !released;
+  const exact = picture?.at === position;
+  // Android decodes data URIs asynchronously. Replacing a visible Image's
+  // source clears its old bitmap, so keep that view until onLoad of the next.
+  const frames = picture ? [picture] : [];
+  if (candidate && candidate.at !== picture?.at) frames.push(candidate);
+  const show = picture && (exact || unavailable !== position);
   const target = clock(position);
   const percent = position * 100 / duration + '%';
-  const ready = !!picture && loaded;
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!committing) close();
+      return true;
+    });
+    return () => back.remove();
+  }, [close, committing]);
+
+  useEffect(() => {
+    const player = surface.current;
+    const cache = new Map();
+    let active, timeout, next, latest;
+    function request(at) {
+      latest = at;
+      if (cache.has(at)) {
+        setCandidate({at,uri:cache.get(at)});
+        setUnavailable(null);
+        return;
+      }
+      if (active) return;
+      const id = ++serial.current;
+      active = {id,at};
+      const fail = () => receive({measurementId,requestId:id,positionMs:at});
+      timeout = setTimeout(fail, 5500);
+      if (!player) fail();
+      else player.requestPreview(at,measurementId,id).catch(fail);
+    }
+    function receive(event) {
+      if (!active || !matchesPreview(event,measurementId,active.id,active.at)) return;
+      const {at} = active;
+      active = null;
+      clearTimeout(timeout);
+      if (event.image) {
+        if (cache.size >= 8) cache.delete(cache.keys().next().value);
+        cache.set(at,event.image);
+        if (at === latest || !cache.has(latest)) setCandidate({at,uri:event.image});
+        if (at === latest) setUnavailable(null);
+      } else if (at === latest) {
+        setUnavailable(at);
+      }
+      if (at !== latest) request(latest);
+    }
+    queue.current = {receive, select(at) {
+      clearTimeout(next);
+      // Allow a quick burst to settle without starving a continuous hold.
+      next = setTimeout(() => request(at), 60);
+    }};
+    return () => {
+      active = null;
+      clearTimeout(timeout);
+      clearTimeout(next);
+      queue.current = null;
+      player?.cancelPreview().catch(() => {});
+    };
+  }, [surface, measurementId, serial]);
+  useImperativeHandle(ref, () => ({receive:event => queue.current?.receive(event)}), []);
+  useEffect(() => {
+    if (!committing) queue.current?.select(position);
+  }, [position, committing]);
+
+  const hint = error ? 'Bu konuma gidilemedi' : committing ? 'Sahne açılıyor…'
+    : quick ? (released ? 'Sahneye geçiliyor…' : 'Bırakınca bu konuma geç') : 'OK ile seç     ·     Geri ile vazgeç';
   return <Pressable style={StyleSheet.absoluteFill} hasTVPreferredFocus focusable
-    accessibilityRole="adjustable" accessibilityLabel={(ready ? 'Sahne önizlemesi ' : 'Sahne konumu ') + target}
-    accessibilityHint="Sağ ve sol ile ilerle, OK ile seç, Geri ile vazgeç"
-    accessibilityActions={[{name: 'increment'}, {name: 'decrement'}, {name: 'activate'}]}
-    onAccessibilityAction={({nativeEvent}) => {
-      if (nativeEvent.actionName === 'activate') commit();
-      else if (nativeEvent.actionName === 'increment') move(10000);
-      else if (nativeEvent.actionName === 'decrement') move(-10000);
-    }}
-    onPress={commit}>
+    accessibilityRole="adjustable" accessibilityLabel={(exact ? 'Sahne önizlemesi ' : 'Sahne konumu ') + target}
+    accessibilityHint="Sağ ve sol ile sar, basılı tutarak hızlan, Geri ile vazgeç" onPress={() => commit()}>
     <Image source={shade} accessible={false} resizeMode="stretch" style={s.shade}/>
-    <View style={[s.bottom, {left: inset, right: inset}]}>
-      <View style={[s.frame, {width: frame, height: Math.round(frame * 9 / 16), marginLeft: sceneLeft(track, frame, position, duration)}]}>
-        {!!picture && <Image key={position} source={{uri: picture}} accessible={false} resizeMode="contain" fadeDuration={0}
-          style={s.still} onLoad={() => { if (cursor.current === position) setLoaded(true); }}
-          onError={() => { if (cursor.current === position) setPicture(''); }}/>}
-        {!ready && (picture === '' ? <Text style={s.unavailable}>Görsel yok</Text> : <ActivityIndicator color="#fff"/>)}
-        <Text style={s.timestamp}>{target}</Text>
+    <View style={[s.bottom, {left:inset, right:inset}]}>
+      <View style={[s.frame, show && s.border, {width:frame, height:Math.round(frame * 9 / 16),
+        marginLeft:sceneLeft(track,frame,position,duration)}]}>
+        {frames.map(item => <Image key={item.at} source={{uri:item.uri}} accessible={false}
+          resizeMode="cover" fadeDuration={0} style={[StyleSheet.absoluteFill, (!show || item !== picture) && s.hidden]}
+          onLoad={() => setPicture(item)}
+          onError={() => {
+            setCandidate(current => current === item ? null : current);
+            setPicture(current => current === item ? null : current);
+            setUnavailable(item.at);
+          }}/>)}
+        {(!show || exact) && <Text style={s.timestamp}>{target}</Text>}
       </View>
       <View style={s.track}>
-        <View style={[s.fill, {width: percent}]}><View style={s.thumb}/></View>
+        <View style={[s.fill, {width:percent}]}><View style={s.thumb}/></View>
       </View>
       <View style={s.row}>
         <Text style={s.time}>{target}</Text>
-        <Text style={s.hint} numberOfLines={1}>{error ? 'Bu konuma gidilemedi' : '←   10 sn   →       OK   Seç       Geri   Vazgeç'}</Text>
+        <Text style={s.hint} numberOfLines={1}>{moving && <Text style={s.speed}>{delta < 0 ? '◀◀' : '▶▶'}  {Math.abs(delta)/1000} sn     </Text>}{hint}</Text>
         <Text style={s.time}>{clock(duration)}</Text>
       </View>
     </View>
@@ -148,18 +122,18 @@ const ScenePreview = React.forwardRef(function ScenePreview({
 export default ScenePreview;
 
 const s = StyleSheet.create({
-  shade: {position: 'absolute', bottom: 0, width: '100%', height: 310, maxHeight: '100%'},
-  bottom: {position: 'absolute', bottom: 28, gap: 16},
-  frame: {alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff',
-    borderRadius: 10, overflow: 'hidden', backgroundColor: '#14161d'},
-  still: {width: '100%', height: '100%'},
-  timestamp: {position: 'absolute', bottom: 6, alignSelf: 'center', color: '#fff', backgroundColor: '#080910df',
-    fontVariant: ['tabular-nums'], fontWeight: '700', fontSize: 14, paddingVertical: 2, paddingHorizontal: 9, borderRadius: 5},
-  unavailable: {fontSize: 13, color: '#d8dae3', marginBottom: 16},
-  track: {height: 5, borderRadius: 4, backgroundColor: '#ffffff61'},
-  fill: {height: 5, borderRadius: 4, backgroundColor: '#ff284c', justifyContent: 'center'},
-  thumb: {position: 'absolute', right: -7, width: 15, height: 15, borderRadius: 8, backgroundColor: '#fff'},
-  row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
-  time: {color: '#fff', fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums']},
-  hint: {color: '#f5f5fa', fontSize: 15, fontWeight: '500', flexShrink: 1},
+  shade: {position:'absolute', bottom:0, width:'100%', height:270, maxHeight:'100%'},
+  bottom: {position:'absolute', bottom:27, gap:14},
+  frame: {alignItems:'center', borderRadius:8, overflow:'hidden'},
+  border: {borderWidth:1.5, borderColor:'#ffffffed'},
+  hidden: {opacity:0},
+  timestamp: {position:'absolute', bottom:5, color:'#fff', backgroundColor:'#090b10d9', borderRadius:5,
+    fontVariant:['tabular-nums'], fontWeight:'600', fontSize:12, paddingVertical:2, paddingHorizontal:8},
+  track: {height:4, borderRadius:2, backgroundColor:'#ffffff54'},
+  fill: {height:4, borderRadius:2, backgroundColor:'#fa2547', justifyContent:'center'},
+  thumb: {position:'absolute', right:-6, width:12, height:12, borderRadius:6, backgroundColor:'#fff'},
+  row: {flexDirection:'row', alignItems:'center', justifyContent:'space-between'},
+  time: {color:'#fff', fontSize:14, fontWeight:'600', fontVariant:['tabular-nums']},
+  hint: {color:'#e2e3e7', fontSize:13, fontWeight:'500', flexShrink:1},
+  speed: {color:'#fff', fontWeight:'700'},
 });

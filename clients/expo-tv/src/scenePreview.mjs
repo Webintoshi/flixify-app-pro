@@ -24,22 +24,60 @@ export function clock(milliseconds) {
   return hours ? hours + ':' + minutes + ':' + tail : minutes + ':' + tail;
 }
 
-// Android sends a DOWN, zero or more repeat DOWNs, then one UP. Other
-// remotes may send only the release. React immediately without double stepping.
-export function previewKeys() {
+// RN TV can send just UP for taps, or one long DOWN / UP pair without repeats.
+// Drive the cursor with one clock so the speed is independent of that repeat rate.
+export function seekKeys(move, release, now = () => performance.now(), later = setTimeout, clear = clearTimeout) {
   let held = null;
-  let lastMove = 0;
-  return (type, action, now) => {
-    const step = type === 'left' ? -10000 : type === 'right' ? 10000 : 0;
-    if (!step) return 0;
-    if (Number(action) !== 0) {
-      const alreadyMoved = held === type;
-      held = null;
-      return alreadyMoved ? 0 : step;
+  let timer;
+  function cancel() {
+    clear(timer);
+    held = null;
+  }
+  function step(press) {
+    const elapsed = now() - press.since;
+    const seconds = elapsed >= 6500 ? 60 : elapsed >= 3400 ? 40 : elapsed >= 1500 ? 20 : 10;
+    press.moved = true;
+    move(press.sign * seconds * 1000);
+  }
+  function repeat(press) {
+    if (held !== press) return;
+    // Never leave a lost key-up running after a remote disconnect.
+    if (now() - press.last > (press.long ? 35000 : 8500)) {
+      cancel();
+      release();
+      return;
     }
-    if (held === type && now - lastMove < 125) return 0;
-    held = type;
-    lastMove = now;
-    return step;
-  };
+    press.repeated = true;
+    step(press);
+    timer = later(() => repeat(press), 250);
+  }
+  function handle(type, action, direct) {
+    const sign = ['left','longLeft','rewind'].includes(type) ? -1 :
+      ['right','longRight','fastForward'].includes(type) ? 1 : 0;
+    if (!sign) return false;
+    const long = type === 'longLeft' || type === 'longRight';
+    const quick = direct || type === 'rewind' || type === 'fastForward';
+    if (Number(action) === 0) {
+      if (held?.sign === sign) {
+        held.last = now();
+        if (long) held.long = true;
+        return true;
+      }
+      cancel();
+      const press = {sign, long, since:now(), last:now(), moved:false, repeated:false};
+      held = press;
+      if (quick || long) step(press);
+      timer = later(() => repeat(press), long ? 250 : 400);
+      return true;
+    }
+    // An UP can arrive after cancel, blur, a direction change or a timeout.
+    if ((held && held.sign !== sign) || (!held && long)) return true;
+    const press = held;
+    cancel();
+    // A short tap on visible buttons is reserved for native focus navigation.
+    if (!press && quick) move(sign * 10000);
+    if (press?.moved || (!press && quick)) release(!!(press?.long || press?.repeated));
+    return true;
+  }
+  return {handle, cancel};
 }

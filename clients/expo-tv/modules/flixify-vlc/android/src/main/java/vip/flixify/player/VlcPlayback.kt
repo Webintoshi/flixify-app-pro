@@ -42,6 +42,10 @@ class VlcPlayback(
     }
   }
 
+  private class VodSeek(val targetMs: Long, val durationMs: Long, val retry: Boolean) {
+    var before: Int? = null
+  }
+
   companion object {
     private const val TAG = "FlixifyVlc"
     private const val MAX_RETRIES = 2
@@ -49,6 +53,7 @@ class VlcPlayback(
     private const val VOD_DECODER_TIMEOUT_MS = 1_800L
     private const val LIVE_DECODER_TIMEOUT_MS = 4_000L
     private const val STALL_TIMEOUT_MS = 8_000L
+    private const val SEEK_TIMEOUT_MS = 4_500L
     private const val STABLE_WINDOW_MS = 25_000L
     private val decoderQueue = Executors.newSingleThreadExecutor()
     private val emulator = Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish")
@@ -118,6 +123,8 @@ class VlcPlayback(
   private var fillScreen = false
 
   private var resumeMs = 0L
+  private var seeking: VodSeek? = null
+  private val seekTimeout = Runnable { seeking?.let { retrySeek(it) } }
 
   internal fun open(request: PlaybackSource, paused: Boolean, initialPositionMs: Long) {
     close()
@@ -205,11 +212,13 @@ class VlcPlayback(
         when (event.type) {
           MediaPlayer.Event.Playing -> {
             applySettings(input.player)
-            if (paused) input.player.pause()
-            else if (hasOutput && !waitingForResumeFrame) listener.onState("playing")
+            if (seeking == null) {
+              if (paused) input.player.pause()
+              else if (hasOutput && !waitingForResumeFrame) listener.onState("playing")
+            }
           }
           MediaPlayer.Event.Paused -> {
-            if (paused) listener.onState("paused")
+            if (paused && seeking == null) listener.onState("paused")
             else input.player.play() // A rapid resume may arrive before VLC completes the pause.
           }
           MediaPlayer.Event.ESAdded -> if (event.esChangedType == IMedia.Track.Type.Video && videoTrackAt == null) {
@@ -218,7 +227,7 @@ class VlcPlayback(
           MediaPlayer.Event.Vout -> if (event.voutCount > 0 && input.videoOutAt == null) {
             input.videoOutAt = SystemClock.elapsedRealtime()
           }
-          MediaPlayer.Event.TimeChanged -> if (paused && hasOutput) reportProgress(input.player)
+          MediaPlayer.Event.TimeChanged -> if (paused && hasOutput && seeking == null) reportProgress(input.player)
           MediaPlayer.Event.EndReached -> recover("ended")
           MediaPlayer.Event.EncounteredError -> recover("error", "engine")
         }
@@ -229,7 +238,8 @@ class VlcPlayback(
       val decoder = if (input.hardware) "mediacodec" else "vlc"
       val live = source?.live == true
       Log.i(TAG, "open decoder=$decoder output=surface attempt=$attempts live=$live")
-      if (!paused) {
+      if (!paused || seeking != null) {
+        if (seeking != null) input.player.setVolume(0)
         input.player.play()
         clock.post(tick)
       }
@@ -243,7 +253,7 @@ class VlcPlayback(
     override fun run() {
       val input = active ?: return
       val request = source ?: return
-      if (paused) return
+      if (paused && seeking == null) return
       if (!request.isCurrent()) {
         fail("expired")
         return
@@ -261,6 +271,33 @@ class VlcPlayback(
       }
       if ((stats?.decodedVideo ?: 0) > 0 && decodedAt == null) decodedAt = now
       val counter = if (request.audioOnly) stats?.playedAbuffers ?: 0 else stats?.displayedPictures ?: 0
+      val duration = if (request.live) 0L else input.player.length
+      if (!request.live && resumeMs > 0L && input.player.isSeekable && duration > 0L) {
+        beginSeek(resumeMs.coerceAtMost(duration - 1L), duration)
+      }
+      val seek = seeking
+      if (seek != null) {
+        val baseline = seek.before
+        if (baseline == null) {
+          if (input.player.isSeekable && duration > 0L) applySeek(input, seek)
+          if (active === input) clock.postDelayed(this, 50L)
+          return
+        }
+        val time = input.player.time
+        // VLC updates its clock ahead of the decoder. Only a new displayed
+        // picture near the latest target can release a pending paused seek.
+        if (counter <= baseline || time < 0L ||
+          time !in (seek.targetMs - 1_500L)..(seek.targetMs + 1_500L)) {
+          clock.postDelayed(this, 50L)
+          return
+        }
+        clock.removeCallbacks(seekTimeout)
+        seeking = null
+        if (paused) input.player.pause() else input.player.setVolume(volume)
+        lastCounter = 0
+        waitingForResumeFrame = true
+        reportedProgressAt = 0L
+      }
       if (counter > 0 && counter != lastCounter) {
         if (stableSince == 0L || now - lastProgressAt > 2_000L) stableSince = now
         lastProgressAt = now
@@ -268,7 +305,7 @@ class VlcPlayback(
         if (!hasOutput || waitingForResumeFrame) {
           hasOutput = true
           waitingForResumeFrame = false
-          listener.onState("playing")
+          listener.onState(if (paused) "paused" else "playing")
           recoveryStartedAt?.let { listener.onRecovered(now - it) }
           recoveryStartedAt = null
         }
@@ -286,19 +323,20 @@ class VlcPlayback(
           recover("error", reason)
           return
         }
-      } else if (hasOutput && request.live && now - lastProgressAt >= STALL_TIMEOUT_MS) {
-        recover("error")
+      } else if (now - lastProgressAt >= STALL_TIMEOUT_MS) {
+        if (!request.live && !request.audioOnly && attempts == 0 &&
+          input.player.isSeekable && duration > 0L && input.player.time in 0L until duration) {
+          retrySeek(VodSeek(input.player.time, duration, false))
+        } else {
+          recover("error")
+        }
         return
-      }
-      if (resumeMs > 0L && input.player.isSeekable && input.player.length > 0L) {
-        input.player.setTime(resumeMs.coerceAtMost(input.player.length - 1L))
-        resumeMs = 0L
       }
       if (!request.live && hasOutput && now - reportedProgressAt >= 1_000L) {
         reportProgress(input.player)
         reportedProgressAt = now
       }
-      clock.postDelayed(this, if (hasOutput) 250L else 50L)
+      if (!paused && active === input) clock.postDelayed(this, if (hasOutput) 250L else 50L)
     }
   }
 
@@ -335,6 +373,10 @@ class VlcPlayback(
   private fun recover(terminalState: String, reason: String = "stall") {
     val request = source ?: return
     if (reconnecting) return
+    val seek = seeking
+    if (seek != null && (terminalState == "error" || seek.targetMs < seek.durationMs - 1_500L)) {
+      return retrySeek(seek)
+    }
     val useSoftware = terminalState == "error" && !hasOutput && active?.hardware == true &&
       videoTrackAt != null && (reason != "timeout" || inputDataAt != null)
     val retryVod = terminalState == "error" && !playbackStarted && attempts == 0 && (inputDataAt != null || useSoftware)
@@ -374,6 +416,10 @@ class VlcPlayback(
   fun setPaused(value: Boolean) {
     if (value == paused) return
     paused = value
+    if (seeking != null) {
+      listener.onState(if (paused) "paused" else "buffering")
+      return
+    }
     clock.removeCallbacks(tick)
     if (value) {
       pendingRetry?.let(clock::removeCallbacks)
@@ -388,6 +434,7 @@ class VlcPlayback(
       if (input != null) {
         lastProgressAt = SystemClock.elapsedRealtime()
         waitingForResumeFrame = hasOutput
+        if (source?.live == false) input.player.setVolume(volume)
         input.player.play()
         clock.post(tick)
       } else if (reconnecting && pendingRetry == null) {
@@ -398,31 +445,74 @@ class VlcPlayback(
 
   fun seekableDuration(): Long {
     val request = source ?: return 0L
+    if (request.live || request.audioOnly || !request.isCurrent()) return 0L
+    seeking?.let { return it.durationMs }
     val player = active?.player ?: return 0L
-    if (request.live || request.audioOnly || !request.isCurrent() || !hasOutput || !player.isSeekable) return 0L
+    if (!hasOutput || !player.isSeekable) return 0L
     return player.length.coerceAtLeast(0L)
   }
 
-  fun seekTo(positionMs: Long): Boolean {
-    val player = active?.player ?: return false
-    if (positionMs !in 0L until seekableDuration()) return false
+  private fun beginSeek(target: Long, duration: Long, retry: Boolean = false): VodSeek {
+    resumeMs = 0L
+    val seek = VodSeek(target, duration, retry)
+    seeking = seek
+    stableSince = 0L
+    clock.removeCallbacks(seekTimeout)
+    // Also bound the worker queue / fresh input startup, before tick can run.
+    clock.postDelayed(seekTimeout, if (retry) STALL_TIMEOUT_MS else SEEK_TIMEOUT_MS)
+    listener.onState(if (paused) "paused" else "buffering")
+    listener.onProgress(target, duration, true)
+    return seek
+  }
+
+  private fun applySeek(input: Input, seek: VodSeek) {
+    val player = input.player
+    seek.before = input.media.stats?.displayedPictures ?: 0
     lastProgressAt = SystemClock.elapsedRealtime()
-    player.setTime(positionMs)
+    // Some VLC outputs do not step a paused decoder on setTime. Drive it
+    // silently until the target picture, then pause before restoring audio.
+    player.setVolume(0)
+    player.setTime(seek.targetMs)
+    if (paused && !player.isPlaying) player.play()
+  }
+
+  private fun retrySeek(seek: VodSeek) {
+    val request = source ?: return
+    if (!request.isCurrent()) return fail("expired")
+    if (seek.retry) return fail("error")
+    if (active?.hardware == true) forceSoftware = true
+    releaseInput()
+    attempts++
+    beginSeek(seek.targetMs, seek.durationMs, retry = true)
+    start()
+  }
+
+  fun seekTo(positionMs: Long): Boolean {
+    val duration = seekableDuration()
+    if (positionMs !in 0L until duration) return false
+    val input = active
+    if ((seeking?.targetMs ?: input?.player?.time) == positionMs) return true
+    val seek = beginSeek(positionMs, duration)
+    if (input != null) {
+      if (input.player.isSeekable && input.player.length > 0L) applySeek(input, seek)
+      clock.removeCallbacks(tick)
+      clock.post(tick)
+    }
     return true
   }
 
   fun seekBy(seconds: Int) {
-    val player = active?.player ?: return
-    if (source?.live == true || !player.isSeekable) return
-    val end = player.length.takeIf { it > 0 } ?: Long.MAX_VALUE
-    player.setTime((player.time + seconds.coerceIn(-30, 30) * 1000L).coerceIn(0L, end))
+    val duration = seekableDuration()
+    if (duration <= 0L) return
+    val from = seeking?.targetMs ?: active?.player?.time ?: return
+    seekTo((from + seconds.coerceIn(-30, 30) * 1_000L).coerceIn(0L, duration - 1L))
   }
 
   fun configure(level: Int, rate: Float, fill: Boolean) {
     val boundedLevel = level.coerceIn(0, 100)
     val boundedRate = rate.takeIf { it in 0.5f..2f } ?: 1f
     val player = active?.player
-    if (volume != boundedLevel) player?.setVolume(boundedLevel)
+    if (volume != boundedLevel && seeking == null) player?.setVolume(boundedLevel)
     if (speed != boundedRate && source?.live == false) player?.setRate(boundedRate)
     if (fillScreen != fill) player?.setVideoScale(scale(fill))
     volume = boundedLevel
@@ -434,7 +524,8 @@ class VlcPlayback(
     if (fill) MediaPlayer.ScaleType.SURFACE_FIT_SCREEN else MediaPlayer.ScaleType.SURFACE_BEST_FIT
 
   private fun applySettings(player: MediaPlayer) {
-    if (volume != 100) player.setVolume(volume)
+    if (seeking != null) player.setVolume(0)
+    else if (volume != 100) player.setVolume(volume)
     if (source?.live == false && speed != 1f) player.rate = speed
     if (fillScreen) player.videoScale = scale(true)
   }
@@ -487,6 +578,8 @@ class VlcPlayback(
   fun close() {
     generation++
     source = null
+    seeking = null
+    clock.removeCallbacks(seekTimeout)
     reconnecting = false
     recoveryStartedAt = null
     pendingRetry?.let(clock::removeCallbacks)
