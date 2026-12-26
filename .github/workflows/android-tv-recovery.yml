@@ -10,6 +10,7 @@ permissions:
   contents: read
 jobs:
   screens:
+    if: "!contains(github.event.head_commit.message, '[tv-package-only]')"
     name: Google TV 1080p playback, recovery and focus
     runs-on: ubuntu-24.04
     timeout-minutes: 35

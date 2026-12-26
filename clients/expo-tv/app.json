@@ -1,9 +1,21 @@
 {
   "expo": {
-    "name": "Flixify TV 2.0.17 Test", "slug": "flixify-expo-tv", "version": "2.0.17",
+    "name": "Flixify TV 2.0.18 Test", "slug": "flixify-expo-tv", "version": "2.0.18",
     "platforms": ["android"], "orientation": "landscape", "userInterfaceStyle": "dark",
     "icon": "./assets/app_icon.png",
-    "android": {"package": "vip.flixify.tv.expo.test20018", "versionCode": 20018, "allowBackup": false},
+    "android": {
+      "package": "vip.flixify.tv.expo.preview",
+      "versionCode": 20019,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.VIBRATE"
+      ]
+    },
     "plugins": ["expo-secure-store", "./plugins/tv.cjs"]
   }
 }
