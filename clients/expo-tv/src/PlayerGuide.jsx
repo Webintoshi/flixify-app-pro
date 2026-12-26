@@ -160,16 +160,17 @@ const s = StyleSheet.create({
   legend: {fontSize: 14, color: '#f8f8fa'},
   guide: {height: 133, marginHorizontal: 30},
   list: {height: 133},
-  card: {height: 131, backgroundColor: '#1b1e27', borderRadius: 10, padding: 12, justifyContent: 'space-between', overflow: 'hidden'},
+  // Inset text only. Percent widths for the artwork and progress bar use the card's content box.
+  card: {height: 131, backgroundColor: '#1b1e27', borderRadius: 10, borderWidth: 3, justifyContent: 'space-between', overflow: 'hidden'},
   // Set explicit image dimensions so the narrow gradient asset also covers
   // the full card on Android instead of taking its intrinsic width.
   cover: {position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'},
   art: {opacity: 0.72},
   bright: {backgroundColor: '#303542'},
-  focus: {borderColor: '#fff', borderWidth: 3, padding: 11},
-  cardTop: {flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
+  focus: {borderColor: '#fff'},
+  cardTop: {marginTop: 11, marginHorizontal: 11, flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
   name: {flex: 1, fontSize: 15, fontWeight: '700', color: 'white', textShadowColor: '#000', textShadowRadius: 5},
-  copy: {gap: 3, marginBottom: 2},
+  copy: {gap: 3, marginHorizontal: 11, marginBottom: 13},
   program: {fontSize: 17, fontWeight: '700', color: 'white'},
   meta: {fontSize: 13, color: '#d3d5de', fontVariant: ['tabular-nums']},
   cardTrack: {height: 4, position: 'absolute', bottom: 0, width: '100%', left: 0, backgroundColor: '#88889955'},
