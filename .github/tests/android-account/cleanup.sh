@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -eu
+export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
 pkg=vip.flixify.tv.expo.test20018
 if timeout 10 adb get-state 2>/dev/null | grep -q device; then
   trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true' EXIT

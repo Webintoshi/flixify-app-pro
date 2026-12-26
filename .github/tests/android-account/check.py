@@ -81,7 +81,7 @@ def wait_until(predicate, seconds=14):
 
 def code():
     match = re.search(r"(?:^|\n)(?:Eşleştirme kodu )?([A-HJ-NP-Z]{4}-[A-HJ-NP-Z]{4})(?:\n|$)", contents())
-    if "Kumandayla giriş yap" in contents() and match:
+    if match and ("Kumandayla giriş yap" in contents() or "TV’ye giriş için QR kodu" in contents()):
         return match[1]
 
 
@@ -106,6 +106,10 @@ def prepare(turn):
         tap(target("Kodu yenile"))
     if not wait_until(code, 42):
         report["state"] = reason("missing_code")
+        report["app_visible"] = any(node.get("package") == PKG for node in nodes)
+        report["login_visible"] = "Kumandayla giriş yap" in contents()
+        report["qr_visible"] = "TV’ye giriş için QR kodu" in contents()
+        report["renew_visible"] = "Kodu yenile" in contents()
         return False
     # The phone challenge only. Device secret and tokens stay inside Android.
     seal("screen-" + turn, {"code": code(), "time": int(time.time())})
@@ -268,6 +272,11 @@ def main():
         return any(s.get("first_frame_ms") is not None for s in report.get("streams", []))
     except Exception as error:
         report["fault"] = type(error).__name__
+        trace = error.__traceback__
+        while trace:
+            if trace.tb_frame.f_code.co_filename == __file__:
+                report["line"] = trace.tb_lineno
+            trace = trace.tb_next
         return False
     finally:
         seal("result", report)

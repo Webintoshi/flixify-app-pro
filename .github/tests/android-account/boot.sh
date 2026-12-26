@@ -3,6 +3,7 @@
 set -eu
 sudo chmod a+rw /dev/kvm
 export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 yes | sdkmanager --licenses >/dev/null
 image='system-images;android-36;google-tv;x86_64'
 sdkmanager --install platform-tools emulator "$image" --channel=0 >/dev/null ||
