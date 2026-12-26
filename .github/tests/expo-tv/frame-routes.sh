@@ -1,9 +1,5 @@
 # Sourced only by the isolated TV pilot after its playback tests. The two
 # variants use the same emulator, catalog, native runtime and remote commands.
-set_variant() {
-  printf '{"variant":"%s"}\n' "$1" > "$RUNNER_TEMP/flixify-ui-media/tv-variant.json"
-}
-
 frame_path() {
   adb shell 'for k in RIGHT RIGHT RIGHT LEFT LEFT LEFT; do
     input dpad keyevent KEYCODE_DPAD_$k || exit 1
@@ -33,17 +29,13 @@ sample_frames() {
 }
 
 frame_block() {
-  local block=$1 variant=$2 pid before n
+  local block=$1 variant=$2 before n
   record "TV navigation block $block $variant"
-  set_variant "$variant"
-  adb shell am force-stop "$package"
-  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$package" | grep -F 'Status: ok'
+  rail 'Hesabım'
   wait_for 'TRT 1' clickable
-  pid=$(adb shell pidof "$package" | tr -d '\r')
-  adb logcat --pid="$pid" -d -s ReactNativeJS:I | grep -F "TV variant $variant"
+  adb logcat -d -s ReactNativeJS:I | grep -F "TV block $block $variant"
   for n in 1 2; do
     if has 'TRT 1' focused; then break; fi
-    has 'Ana Sayfa' focused
     press RIGHT
     sleep 0.6
     dump
@@ -66,7 +58,6 @@ frame_block() {
 }
 frame_comparison() {
   mkdir -p "$evidence/routes"
-  adb logcat -d -s AndroidRuntime:E ReactNativeJS:I FlixifyVlc:I >"$evidence/routes/pilot-android.log"
   frame_block 1 previous
   frame_block 2 current
   frame_block 3 current

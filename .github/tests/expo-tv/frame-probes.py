@@ -23,23 +23,27 @@ for name in ('TvHome', 'TvLive', 'PlayerGuide'):
     source = 'src/Player.jsx' if name == 'PlayerGuide' else 'src/Browse.jsx'
     names = 'PlayerGuide, {LiveInfo}' if name == 'PlayerGuide' else name
     binding = '{default: PlayerGuide, LiveInfo}' if name == 'PlayerGuide' else '{default: ' + name + '}'
-    replace(source, f"import {names} from './{name}';",
-            f"const {binding} = globalThis.qaPreviousUI ? require('./Before{name}') : require('./{name}');")
+    replace(source, f"import {names} from './{name}';", "")
+    hook = "  const compact = useWindowDimensions().width < 740;" if name == "PlayerGuide" else "  const railWidth = 58;"
+    replace(source, hook,
+            f"  const {binding} = qaPreviousUI ? require('./Before{name}') : require('./{name}');\n" + hook)
 
-# Select the UI on a cold process start, outside the measured interval.
-replace('index.js', "  const App = require('./src/App').default;", """
-  const [ready, setReady] = React.useState(false);
-  React.useEffect(() => {
-    fetch('http://10.0.2.2:18788/tv-variant.json?boot=' + Date.now())
-      .then(response => response.json()).then(({variant}) => {
-        if (variant !== 'current' && variant !== 'previous') throw Error('Unexpected TV benchmark variant');
-        globalThis.qaPreviousUI = variant === 'previous';
-        console.info('TV variant ' + variant);
-        setReady(true);
-      });
-  }, []);
-  if (!ready) return null;
-  const App = require('./src/App').default;""")
+# Remount just the TV UI. Force-stopping the foreground TV app can hand
+# focus to Google's setup wizard. The QA switch exists only in this fixture.
+replace('src/Browse.jsx', "export default function Browse({source,", """
+export default function Comparison(props) {
+  const [round, advance] = React.useReducer(value => value + 1, 0);
+  const previous = round === 1 || round === 4;
+  useEffect(() => {
+    console.info('TV block ' + round + (previous ? ' previous' : ' current'));
+  }, [round, previous]);
+  return <Browse {...props} key={round} qaPreviousUI={previous} qaAdvance={advance}/>;
+}
+function Browse({qaPreviousUI, qaAdvance, source,""")
+replace('src/Browse.jsx', "  function navigate(next) {", """  function navigate(next) {
+    if (next === 'account') return qaAdvance();""")
+replace('src/Browse.jsx', '<Player key={playing.live', '<Player qaPreviousUI={qaPreviousUI} key={playing.live')
+replace('src/Player.jsx', 'export default function Player({', 'export default function Player({qaPreviousUI,')
 replace('src/browseControls.jsx', 'hasTVPreferredFocus={!!preferred && !disabled} onFocus={onFocus}',
         """hasTVPreferredFocus={!!preferred && !disabled} onFocus={event => {
       if (/^(Kanal )?(TRT 1|Kanal D|Star TV|ATV)$/.test(label)) console.info('TV focus ' + label);
