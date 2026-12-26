@@ -16,20 +16,22 @@ def replace(path, old, new):
     file.write_text(text.replace(old, new))
 
 
-for name in ('TvHome', 'TvLive', 'PlayerGuide'):
+# Keep the native runtime, window geometry and stream identical. Swap the
+# whole previous JS player so its guide, controls and progress path match.
+for name in ('TvHome', 'TvLive', 'PlayerGuide', 'Player'):
     old = subprocess.check_output(
-        ['git', 'show', f'{revision}:clients/expo-tv/src/{name}.jsx'])
-    Path(f'src/Before{name}.jsx').write_bytes(old)
-    source = 'src/Player.jsx' if name == 'PlayerGuide' else 'src/Browse.jsx'
-    names = 'PlayerGuide, {LiveInfo}' if name == 'PlayerGuide' else name
-    binding = '{default: ' + name + '}'
-    # The old LiveInfo assumes absolute coordinates in the previous player.
-    # Only swap the guide being measured, not the new player's info row.
-    keep = "import {LiveInfo} from './PlayerGuide';" if name == "PlayerGuide" else ""
-    replace(source, f"import {names} from './{name}';", keep)
-    hook = "  const {width} = useWindowDimensions();" if name == "PlayerGuide" else "  const railWidth = 58;"
-    replace(source, hook,
-            f"  const {binding} = qaPreviousUI ? require('./Before{name}') : require('./{name}');\n" + hook)
+        ['git', 'show', f'{revision}:clients/expo-tv/src/{name}.jsx'], text=True)
+    if name == 'Player':
+        old = old.replace("from './PlayerGuide';", "from './BeforePlayerGuide';")
+    Path(f'src/Before{name}.jsx').write_text(old)
+    if name == 'PlayerGuide':
+        continue
+    names = 'Player, {initialPlayerOptions}' if name == 'Player' else name
+    keep = "import {initialPlayerOptions} from './Player';" if name == 'Player' else ""
+    replace('src/Browse.jsx', f"import {names} from './{name}';", keep)
+    hook = "  const railWidth = 58;"
+    replace('src/Browse.jsx', hook,
+            f"  const {name} = (qaPreviousUI ? require('./Before{name}') : require('./{name}')).default;\n" + hook)
 
 # Remount just the TV UI. Force-stopping the foreground TV app can hand
 # focus to Google's setup wizard. The QA switch exists only in this fixture.
@@ -45,10 +47,8 @@ export default function Comparison(props) {
 function Browse({qaPreviousUI, qaAdvance, source,""")
 replace('src/Browse.jsx', "  function navigate(next) {", """  function navigate(next) {
     if (next === 'account') return qaAdvance();""")
-replace('src/Browse.jsx', '<Player key={playing.live', '<Player qaPreviousUI={qaPreviousUI} key={playing.live')
-replace('src/Player.jsx', 'export default function Player({', 'export default function Player({qaPreviousUI,')
 replace('src/browseControls.jsx', 'hasTVPreferredFocus={!!preferred && !disabled} onFocus={onFocus}',
         """hasTVPreferredFocus={!!preferred && !disabled} onFocus={event => {
-      if (/^(Kanal )?(TRT 1|Kanal D|Star TV|ATV)$/.test(label)) console.info('TV focus ' + label);
+      if (/^((Kanal )?(TRT 1|Kanal D|Star TV|ATV)|Duraklat|Sonraki kanal|Mini rehber|Oynatıcı ayarları)$/.test(label)) console.info('TV focus ' + label);
       onFocus?.(event);
     }}""")

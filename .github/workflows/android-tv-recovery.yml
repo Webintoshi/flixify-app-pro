@@ -42,7 +42,7 @@ jobs:
             python3 ../../.github/tests/expo-tv/recovery-probes.py --first-frame-only
           fi
           if [ "$TV_FRAMES" = "true" ]; then
-            base=b250d98086c9ba5312a19c4334f762d3cdb0a79f
+            base=dd723cccd4bc22cc673e3558c52d86ae9ed73518
             git fetch --no-tags --depth=1 origin "$base"
             python3 ../../.github/tests/expo-tv/frame-probes.py "$base"
           fi

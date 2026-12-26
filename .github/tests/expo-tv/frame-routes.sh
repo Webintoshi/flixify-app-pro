@@ -49,6 +49,7 @@ frame_block() {
   wait_frame "route-$block" "$before" 9000
   last_channel 2
   before=$(request_total)
+  sample_frames player 'Duraklat'
   press DOWN
   sample_frames guide 'Kanal TRT 1'
   test "$(request_total)" = "$before"

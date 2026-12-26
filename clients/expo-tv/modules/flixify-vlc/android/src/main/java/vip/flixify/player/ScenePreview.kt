@@ -159,10 +159,10 @@ private class PreviewFile(private val uri: Uri) {
       if (connection.responseCode != HttpURLConnection.HTTP_PARTIAL) throw IOException("Range unavailable")
       val range = rangePattern.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
         ?: throw IOException("Missing range")
-      val length = range.groupValues[3].toLong()
+      val length = range.groupValues[3].toLongOrNull() ?: throw IOException("Invalid length")
       val last = minOf(end, length - 1)
       if (length <= start || (size >= 0L && length != size) ||
-          range.groupValues[1].toLong() != start || range.groupValues[2].toLong() != last) {
+          range.groupValues[1].toLongOrNull() != start || range.groupValues[2].toLongOrNull() != last) {
         throw IOException("Unexpected range")
       }
       val bytes = ByteArray((last - start + 1).toInt())
