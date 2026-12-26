@@ -1,69 +1,60 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
-import {favoriteKeys, matchingFavoriteIds} from './browseCatalog.mjs';
+import {useEffect, useMemo, useState} from 'react';
+import * as SecureStore from 'expo-secure-store';
+import {itemKey} from './browseCatalog.mjs';
+import {createCatalog} from './catalogWork.mjs';
+import {favoriteLibrary, limitMessage, resolveFavorites} from './montanaFavorites.mjs';
 
-const empty = new Set();
+const empty = [];
 
-export default function useFavorites(source, request) {
-  const controller = useMemo(() => new AbortController(), [source]);
-  const [library, setLibrary] = useState({controller: null});
-  const state = library.controller === controller ? library : {};
-  const keys = state.keys ?? empty;
-  const [revision, setRevision] = useState(0);
-  const writing = useRef(new Set());
-  const reading = useRef(false);
-  useEffect(() => () => controller.abort(), [controller]);
+export default function useFavorites(source, mode) {
+  const [revision, refresh] = useState(0);
+  const [stored, setStored] = useState(null);
+  const [result, setResult] = useState(null);
+  const library = useMemo(() => favoriteLibrary(source, SecureStore), [source, revision]);
+  const state = stored?.library === library ? stored : null;
+  const refs = state?.refs;
+  const keys = useMemo(() => new Set(refs?.map(itemKey)), [refs]);
+
   useEffect(() => {
     let active = true;
-    reading.current = true;
-    setLibrary({controller, loading: true});
-    request(source.accountId, controller.signal).then(raw => {
-      const saved = favoriteKeys(raw, source.sourceVersion);
-      if (active) setLibrary({controller, keys: saved});
-    }).catch(error => {
-      if (active) setLibrary({controller, error: error.message});
-    }).finally(() => {
-      if (active) reading.current = false;
+    library.load().then(entries => {
+      if (active) setStored({library, refs:entries});
+    }).catch(() => {
+      if (active) setStored({library, error:'Favoriler okunamadı.'});
     });
     return () => { active = false; };
-  }, [source, request, revision, controller]);
+  }, [library]);
+
+  // On the home screen only compact local keys are needed. Resolve rows on
+  // demand, sharing in-flight pages if a favorite is toggled while browsing.
+  const catalog = useMemo(() => mode ? createCatalog(source) : null, [mode, source, revision]);
+  useEffect(() => () => catalog?.controller.abort(), [catalog]);
+  useEffect(() => {
+    if (!catalog || !refs) return;
+    let active = true;
+    resolveFavorites(catalog, refs, mode, patch => {
+      if (active) setResult({catalog, refs, ...patch});
+    });
+    return () => { active = false; };
+  }, [catalog, refs, mode]);
 
   async function toggle(item) {
-    if (!state.keys || reading.current || item.scope !== source.sourceVersion || controller.signal.aborted) return;
-    const key = item.kind + ':' + item.id;
-    if (writing.current.has(key)) return;
-    writing.current.add(key);
+    if (!refs) return;
     try {
-      const saved = matchingFavoriteIds(keys, item);
-      const method = saved.length ? 'DELETE' : 'PUT';
-      for (const id of saved.length ? saved : [item.id]) {
-        const result = await request(source.accountId, controller.signal, {
-          method,
-          body: {ref: {source: 'personal', sourceVersion: source.sourceVersion, kind: item.kind, id}},
-        });
-        if (result.ok !== true) throw Error('Favori kaydı güncellenemedi.');
-        if (controller.signal.aborted) return;
-        setLibrary(previous => {
-          const next = new Set(previous.keys);
-          const changed = item.kind + ':' + id;
-          if (method === 'PUT') next.add(changed);
-          else next.delete(changed);
-          return {...previous, keys: next, writeError: ''};
-        });
-      }
+      const entries = await library.toggle(item);
+      setStored(previous => previous?.library === library ? {library, refs:entries} : previous);
     } catch (error) {
-      if (!controller.signal.aborted) setLibrary(previous => ({...previous, writeError: error.message}));
-    } finally {
-      writing.current.delete(key);
+      const writeError = error?.message === limitMessage
+        ? error.message : 'Favori kaydı güncellenemedi.';
+      setStored(previous => previous?.library === library ? {...previous, writeError} : previous);
     }
   }
 
+  const visible = result?.catalog === catalog && result?.refs === refs ? result : null;
   return {
-    keys, toggle, ready: !!state.keys, loading: !state.keys && !state.error,
-    error: state.error, writeError: state.writeError,
-    reload: () => {
-      if (writing.current.size || reading.current) return;
-      reading.current = true;
-      setRevision(value => value + 1);
-    },
+    keys, toggle, ready:!!refs, rows:visible?.rows ?? empty,
+    loading:!state?.error && (!refs || (!!mode && (visible?.loading ?? true))),
+    error:state?.error || visible?.error, writeError:state?.writeError,
+    reload:() => refresh(value => value + 1),
   };
 }

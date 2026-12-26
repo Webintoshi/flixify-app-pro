@@ -1,12 +1,12 @@
 import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import {randomUUID} from 'expo-crypto';
-import {origin,checkSource} from './catalog.mjs';
+import {createViewer} from './montanaSession.mjs';
 
-async function request(url, options, label, signal) {
+async function request(url, options, label, signal, capture) {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const timer = setTimeout(abort, 18000);
+  const timer = setTimeout(abort, capture ? 32000 : 18000);
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
   try {
@@ -14,8 +14,15 @@ async function request(url, options, label, signal) {
     if (!response.ok) {
       const error = Error(label+' ('+response.status+')');
       error.status = response.status;
+      if (capture) {
+        const details = await response.json().catch(() => null);
+        if (['pin_required','wrong_pin','rate_limited','stale'].includes(details?.error)) {
+          error.code = details.error;
+        }
+      }
       throw error;
     }
+    capture?.(response);
     return await response.json();
   } catch (e) {
     if (e.status) throw e;
@@ -29,7 +36,6 @@ export function api(path, body, token, signal, method = body ? 'POST' : 'GET') {
   const headers = {
     Accept: 'application/json',
     'X-Flixify-Client-Runtime': 'android_tv',
-    'X-Flixify-Catalog-Policy': 'paid-v1',
   };
   if (body) headers['Content-Type']='application/json';
   if (token) headers.Authorization='Bearer '+token;
@@ -59,8 +65,12 @@ function writeSession(write) {
 }
 
 export const loadSession = async () => JSON.parse(await SecureStore.getItemAsync('session'));
-export const signOut = () => writeSession(() => SecureStore.deleteItemAsync('session'));
-export function saveSession(s, signal) {
+const grantKey = 'montana.view';
+export const signOut = () => writeSession(async () => {
+  await SecureStore.deleteItemAsync('session');
+  await SecureStore.deleteItemAsync(grantKey);
+});
+export function saveSession(s, signal, refreshing = false) {
   const id = s?.user?.id;
   if (![s?.accessToken, s?.refreshToken, id].every(value => typeof value === 'string' && value.length > 0)) {
     return Promise.reject(new Error('Oturum bilgileri eksik.'));
@@ -68,6 +78,7 @@ export function saveSession(s, signal) {
   const session = { accessToken: s.accessToken, refreshToken: s.refreshToken, user: { id } };
   return writeSession(async () => {
     if (signal?.aborted) throw Error('Giriş işlemi kapatıldı.');
+    if (!refreshing) await SecureStore.deleteItemAsync(grantKey);
     await SecureStore.setItemAsync('session', JSON.stringify(session));
     if (signal?.aborted) {
       await SecureStore.deleteItemAsync('session');
@@ -79,7 +90,7 @@ export function saveSession(s, signal) {
 export async function refreshSession(session, signal) {
   const renewed = await api('/auth/refresh', { refreshToken: session.refreshToken }, null, signal);
   if (renewed.user?.id !== session.user.id) throw Error('Hesap doğrulanamadı.');
-  return saveSession(renewed, signal);
+  return saveSession(renewed, signal, true);
 }
 
 export async function sessionRequest(path, session, signal, renew, {method, body = null} = {}) {
@@ -92,12 +103,14 @@ export async function sessionRequest(path, session, signal, renew, {method, body
   return api(path, body, refreshed.accessToken, signal, method);
 }
 
-export async function bootstrap(session, signal, renew) {
-  return checkSource(await sessionRequest('/me/provider-session', session, signal, renew), session.user.id);
-}
-export function catalogRequest(source,action,params={},signal) {
-  checkSource(source,source.accountId);
-  const query = Object.entries({username:source.username,password:source.password,action,...params})
-    .map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&');
-  return request(origin+'/player_api.php?'+query,{},'Sağlayıcı kataloğu alınamadı',signal);
+export function bootstrap(current, signal, renew, onLocked) {
+  return createViewer({
+    current, signal, renew, onLocked, transport: request,
+    loadGrant: async () => JSON.parse(await SecureStore.getItemAsync(grantKey)),
+    saveGrant: value => writeSession(() => {
+      if (signal.aborted) return;
+      return value ? SecureStore.setItemAsync(grantKey, JSON.stringify(value))
+        : SecureStore.deleteItemAsync(grantKey);
+    }),
+  });
 }

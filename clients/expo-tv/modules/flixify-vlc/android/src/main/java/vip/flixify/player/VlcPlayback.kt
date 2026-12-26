@@ -2,7 +2,6 @@ package vip.flixify.player
 
 import android.content.Context
 import android.media.MediaCodecList
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -31,10 +30,6 @@ class VlcPlayback(
     fun onStartup(stages: Map<String, Any>)
     fun onRecovered(elapsedMs: Long)
     fun onProgress(positionMs: Long, durationMs: Long, seekable: Boolean)
-  }
-
-  private data class Source(val uri: Uri, val live: Boolean, val audioOnly: Boolean, val expiresAt: Long) {
-    fun isCurrent() = expiresAt > System.currentTimeMillis()
   }
 
   private class Input(val player: MediaPlayer, val media: Media, val hardware: Boolean) {
@@ -95,7 +90,7 @@ class VlcPlayback(
 
   private val application = context.applicationContext
   private val clock = Handler(Looper.getMainLooper())
-  private var source: Source? = null
+  private var source: PlaybackSource? = null
   private var active: Input? = null
   @Volatile private var generation = 0
   private var attempts = 0
@@ -124,11 +119,11 @@ class VlcPlayback(
 
   private var resumeMs = 0L
 
-  fun open(uri: Uri, live: Boolean, audioOnly: Boolean, expiresAt: Long, paused: Boolean, initialPositionMs: Long) {
+  internal fun open(request: PlaybackSource, paused: Boolean, initialPositionMs: Long) {
     close()
     this.paused = paused
-    resumeMs = if (live) 0L else initialPositionMs
-    source = Source(uri, live, audioOnly, expiresAt)
+    resumeMs = if (request.live) 0L else initialPositionMs
+    source = request
     attempts = 0
     playbackStarted = false
     dataReceived = false
@@ -180,7 +175,7 @@ class VlcPlayback(
     }
   }
 
-  private fun createInput(request: Source, hardware: Boolean, retrying: Boolean): Input {
+  private fun createInput(request: PlaybackSource, hardware: Boolean, retrying: Boolean): Input {
     val lib = engineFor(application)
     val media = Media(lib, request.uri)
     try {
@@ -307,7 +302,7 @@ class VlcPlayback(
     }
   }
 
-  private fun startupFailure(input: Input, request: Source, now: Long): String? {
+  private fun startupFailure(input: Input, request: PlaybackSource, now: Long): String? {
     val bytesAt = inputDataAt
     val trackAt = videoTrackAt
     if (input.hardware && decodedAt == null && bytesAt != null && trackAt != null) {

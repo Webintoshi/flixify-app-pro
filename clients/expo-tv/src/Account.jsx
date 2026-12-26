@@ -15,7 +15,7 @@ function Line({label, value}) {
   </View>;
 }
 
-export default function Account({load, logout, close}) {
+export default function Account({load, logout, close, profile, onSelectProfile}) {
   const [state, setState] = useState({loading: true});
   const [revision, refresh] = useState(0);
 
@@ -66,7 +66,7 @@ export default function Account({load, logout, close}) {
         <Line label="Üyelik" value={active ? 'Aktif' : 'Aktif paket yok'}/>
         {Number.isFinite(endsAt) && <Line label="Bitiş" value={endDate.format(endsAt)}/>}
         {active && <Line label="Kalan süre" value={`${remainingDays} gün`}/>}
-        <Line label="Yayın hattı" value={user.hasAssignedLink ? 'Bağlı' : 'Tanımlanmayı bekliyor'}/>
+        {profile && <Line label="İzleme profili" value={profile.name}/>}
       </> : <Copy>{state.loading ? 'Üyelik bilgisi alınıyor…' : state.error}</Copy>}
       <Button disabled={state.loading} onPress={()=>refresh(value=>value+1)}>Paket bilgisini yenile</Button>
     </View>
@@ -75,6 +75,7 @@ export default function Account({load, logout, close}) {
       {!!model && <Line label="Cihaz" value={model}/>}
       <Line label="Flixify sürümü" value={`${expo.version} (${expo.android.versionCode})`}/>
       <View style={styles.actions}>
+        {onSelectProfile && <Button onPress={onSelectProfile}>Profil değiştir</Button>}
         <Button onPress={showTestDetails}>Test bilgisi</Button>
         <Button onPress={confirmLogout}>Çıkış yap</Button>
         {close && <Button onPress={close}>Geri</Button>}

@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {programs, onAir, homeWindow, recentLineup} from './programGuide.mjs';
 
-const b64 = value => Buffer.from(value).toString('base64');
-const entry = {title: b64('Gün Işığı'), description: b64('Haberler\nve hava'), start_timestamp: '1800000000', stop_timestamp: 1800003600};
-const start = Number(entry.start_timestamp) * 1000;
+const start = 1800000000000;
+const entry = {title:'Gün Işığı', description:'Haberler\nve hava', start, end:start+3600000};
 
-test('provider guide is sorted, bounded and stops at the end of each slot', () => {
-  const rows = programs({epg_listings: [
-    {title: b64('Spor'), start_timestamp: 1800003600, end_timestamp: 1800007200}, entry,
-    {...entry, title: 'invalid***'}, {...entry, stop_timestamp: 1800000000}, null,
-  ]});
+test('Montana guide reads only the chosen channel and handles milliseconds and overlaps', () => {
+  const rows = programs({channels:{7: [
+    {title:'Spor', start:start+3600000, end:start+7200000}, entry, entry,
+    {...entry,end:start}, null,
+  ], 8:[entry]}},'7');
   assert.equal(rows.length, 2);
   assert.equal(onAir(rows, start - 1), undefined);
   assert.equal(onAir(rows, start).now, 'Gün Işığı');
@@ -20,11 +19,10 @@ test('provider guide is sorted, bounded and stops at the end of each slot', () =
   assert.equal(onAir(rows, start + 7200000), undefined);
 });
 
-test('malformed or missing guide leaves the station available without invented metadata', () => {
-  for (const payload of [null, {}, {epg_listings:Array(25).fill(entry)}, {epg_listings:[{...entry, title:'/w=='}]}]) {
-    assert.deepEqual(programs(payload), []);
-  }
-  assert.equal(programs({epg_listings:[{...entry, cover:'file:///image'}]})[0].art, '');
+test('missing guide leaves the station available without invented metadata', () => {
+  for (const payload of [null, {}, {channels:{8:[entry]}}, {channels:{7:[{...entry, title:''}]}}])
+    assert.deepEqual(programs(payload,'7'), []);
+  assert.equal(programs({channels:{7:[{...entry,cover:'file:///image'}]}},'7')[0].art, '');
 });
 
 test('preview never hides the channel selected beyond card fourteen and recents require current access', () => {

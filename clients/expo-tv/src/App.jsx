@@ -1,10 +1,11 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {StatusBar,View} from 'react-native';
+import {AppState,StatusBar,View} from 'react-native';
 import {bootstrap,loadSession,refreshSession,sessionRequest,signOut} from './network';
 import Account from './Account';
 import Browse from './Browse';
 import {beginLibrary,markLibrary} from './timing';
 import Login from './Login';
+import ProfilePicker from './ProfilePicker';
 import {Button,Copy,Logo} from './ui';
 export default function App(){
   const [session, setSession] = useState(undefined);
@@ -12,10 +13,17 @@ export default function App(){
   const [error, report] = useState('');
   const [retry, again] = useState(0);
   const [showAccount, setShowAccount] = useState(false);
+  const [picker, setPicker] = useState(null);
   const connection = useRef(null);
+  const viewer = useRef(null);
+  const choosing = useRef(false);
   const credentials = useRef(null);
   const renewal = useRef(null);
   const enter = useCallback(next => {
+    connection.current?.abort();
+    viewer.current = null;
+    choosing.current = false;
+    setPicker(null);
     renewal.current?.controller.abort();
     renewal.current = null;
     if (next) beginLibrary();
@@ -50,19 +58,25 @@ export default function App(){
     }
     return result.user;
   }, [renew]);
-  const requestFavorites = useCallback(async (accountId, signal, change) => {
-    const current = credentials.current;
-    if (!current || current.user.id !== accountId) throw Error('Hesap doğrulanamadı.');
-    const path = '/me/personal-library' + (change ? '/favorites' : '');
-    const result = await sessionRequest(path, current, signal, renew, change);
-    if (signal.aborted || credentials.current?.user.id !== accountId) throw Error('Oturum değişti.');
-    return result;
-  }, [renew]);
-  const recheck = useCallback(() => again(count => count + 1), []);
-  const logout = async () => {
+  const recheck = useCallback(() => {
     connection.current?.abort();
+    setPicker(null);
+    setSource(null);
+    again(count => count + 1);
+  }, []);
+  const selectProfile = useCallback(() => {
+    choosing.current = true;
+    recheck();
+  }, [recheck]);
+  const logout = async () => {
+    void viewer.current?.lock().catch(() => {});
+    viewer.current = null;
+    connection.current?.abort();
+    setPicker(null);
+    setShowAccount(false);
     renewal.current?.controller.abort();
     renewal.current = null;
+    credentials.current = null;
     setSource(null);
     try {
       await signOut();
@@ -84,29 +98,63 @@ export default function App(){
     if (!session) return;
     const controller = new AbortController();
     connection.current = controller;
-    let timer;
+    const {signal} = controller;
+    const explicit = choosing.current;
+    choosing.current = false;
     setSource(null);
     report('');
-    bootstrap(credentials.current, controller.signal, renew)
-      .then(next => {
-        if (controller.signal.aborted) return;
+    async function open() {
+      const client = await bootstrap(() => credentials.current, signal, renew, recheck);
+      if (signal.aborted) return;
+      viewer.current = client;
+      const show = context => {
+        if (signal.aborted) return;
         markLibrary('provider');
-        setSource(next);
-        const remaining = Math.max(1, Date.parse(next.expiresAt) - Date.now());
-        timer = setTimeout(recheck, Math.min(2147483647, remaining));
-      })
-      .catch(failure => {
-        if (controller.signal.aborted) return;
-        report(failure.status === 403 ? 'Bu hesap için etkin kişisel yayın hattı bulunamadı.' : failure.message);
-      });
-    return () => { controller.abort(); clearTimeout(timer); };
+        setPicker(null);
+        setSource(client.source(context));
+      };
+      // Only the lightweight, authenticated profile gate blocks the first
+      // catalog request. Full account settings are fetched on demand.
+      const context = explicit ? null : await client.context();
+      if (signal.aborted) return;
+      if (explicit || context.locked) {
+        const choices = await client.profiles();
+        if (!signal.aborted) setPicker({viewer:client, choices, signal, onSelected:show});
+      } else {
+        show(context);
+      }
+    }
+    open().catch(failure => {
+      if (signal.aborted) return;
+      report(failure.status === 401 ? 'Oturumun sona erdi. Yeniden giriş yap.'
+        : failure.status === 403 ? 'İzleme erişimin doğrulanamadı. Hesabını kontrol et.'
+        : failure.message);
+    });
+    return () => { controller.abort(); };
   }, [session, retry, recheck, renew]);
+  useEffect(() => {
+    if (!source) return;
+    const client = viewer.current;
+    const expiry = Date.parse(source.expiresAt);
+    const timer = Number.isFinite(expiry) ? setTimeout(recheck, Math.max(1, Math.min(2147483647, expiry - Date.now()))) : null;
+    let active = true;
+    const resume = AppState.addEventListener('change', state => {
+      if (state !== 'active' || !active) return;
+      if (expiry <= Date.now()) return recheck();
+      client.context().then(next => {
+        if (active && (next.locked || next.profile.id !== source.profile.id ||
+            next.family !== source.family || next.expiresAt !== source.expiresAt)) recheck();
+      }).catch(() => { if (active) recheck(); });
+    });
+    return () => { active = false; clearTimeout(timer); resume.remove(); };
+  }, [source, recheck]);
   return <View style={{flex:1,backgroundColor:'#090a0e'}}><StatusBar hidden/>
     {session===null?<Login enter={enter}/>:session&&showAccount?
       <View style={{flex:1,padding:32}}><Account load={loadAccount} logout={logout} close={()=>setShowAccount(false)}/></View>:
-      source&&!error?<Browse source={source} logout={logout} recheck={recheck} loadAccount={loadAccount} requestFavorites={requestFavorites}/>:
+      picker?<ProfilePicker {...picker} onCancel={recheck} logout={logout}/>:
+      source&&!error?<Browse source={source} logout={logout} recheck={recheck} loadAccount={loadAccount} onSelectProfile={selectProfile}/>:
       <View style={{flex:1,padding:36,justifyContent:'center',gap:14}}><Logo/>
-      <Copy>{error || (session === undefined ? 'Flixify açılıyor…' : 'Kişisel yayın hattı doğrulanıyor…')}</Copy>
+      <Copy>{error || (session === undefined ? 'Flixify açılıyor…' : 'İzleme profili doğrulanıyor…')}</Copy>
       {!!error&&<><Button preferred onPress={recheck}>Tekrar dene</Button>
         {session&&<Button onPress={()=>setShowAccount(true)}>Hesabım</Button>}
         <Button onPress={logout}>Girişe dön</Button></>}</View>}

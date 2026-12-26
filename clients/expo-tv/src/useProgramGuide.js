@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {onAir, programs} from './programGuide.mjs';
-import {catalogRequest} from './network';
+
 
 // One active request per focus path, bound to the authorized catalog and
 // session lifetime. Guide failures must not interrupt playback or navigation.
@@ -21,6 +21,7 @@ export default function useProgramGuide(source, channels, playingId) {
 
   const fetchOne = useCallback(item => {
     if (!store.allowed.has(item) || item.scope !== source.sourceVersion) return;
+    if (item.liveCategory === 'radio' || !item.categoryId) return;
     const key = item.id;
     if (store.rows.get(key)?.until > Date.now() || store.requests.has(key)) return;
     for (const [id, job] of store.requests) {
@@ -31,8 +32,9 @@ export default function useProgramGuide(source, channels, playingId) {
     }
     const controller = new AbortController();
     store.requests.set(key, controller);
-    Promise.resolve().then(() => catalogRequest(source, 'get_short_epg', {stream_id: key, limit: 8}, controller.signal))
-      .then(programs).catch(() => []).then(rows => {
+    Promise.resolve().then(() => source.request(
+      'guide?categoryId=' + item.categoryId + '&ids=' + key, {signal: controller.signal}))
+      .then(data => programs(data,key)).catch(() => []).then(rows => {
         if (controller.signal.aborted) return;
         store.requests.delete(key);
         const time = Date.now();

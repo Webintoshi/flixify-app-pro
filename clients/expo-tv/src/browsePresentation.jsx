@@ -9,7 +9,7 @@ export const destinations = {
   series: ['Diziler', 'series'], favorites: ['Favoriler', 'heart'], account: ['Hesabım', 'account'],
 };
 
-export function Rail({screen, compact, packageTitle, navigate, search, controls, initial, expanded}) {
+export function Rail({kinds, screen, compact, packageTitle, navigate, search, controls, initial, expanded}) {
   function link(id, title, icon, subtitle) {
     const control = controls('rail:' + id);
     return <TvControl key={id} label={title} selected={screen === id} {...control}
@@ -29,7 +29,7 @@ export function Rail({screen, compact, packageTitle, navigate, search, controls,
   return <View style={styles.railSlot}>
     <TVFocusGuideView autoFocus trapFocusLeft style={[styles.rail, expanded && styles.expanded]}>
       {link('search', 'Ara', 'search')}
-      {Object.entries(destinations).map(([id, [title, icon]]) => link(id, title, icon, id === 'account' ? packageTitle : null))}
+      {Object.entries(destinations).filter(([id]) => ['home', 'favorites', 'account'].includes(id) || kinds.includes(id)).map(([id, [title, icon]]) => link(id, title, icon, id === 'account' ? packageTitle : null))}
     </TVFocusGuideView>
   </View>;
 }
@@ -76,7 +76,7 @@ function FavoriteButton({item, favorite, small, ...props}) {
 export function PosterTile({item, width, open, more, controls, prefix}) {
   const live = item.kind === 'live';
   const key = prefix + ':' + itemKey(item);
-  return <View style={{width}} onLayout={() => markLibrary('row')}>
+  return <View style={{width}} onLayout={() => { markLibrary('row'); if (item.kind === 'movie') markLibrary('moviePage'); }}>
     <TvControl label={item.title} style={focused => [styles.poster, focused && styles.posterFocused]} {...controls(key)}
       onPress={() => open(item, false, key)} onLongPress={() => more(item, key)}>
       <MediaImage uri={item.art} fallback={item.kind} contain={live} style={live ? channelCardImage : styles.posterImage}/>

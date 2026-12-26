@@ -1,30 +1,23 @@
-import base64 from 'base64-js';
 import {artwork} from './catalog.mjs';
 
-// Provider guide fields are base64 encoded UTF-8. Do not display the encoded
-// value, trust a server-local clock string, or invent a schedule for missing data.
-function text(value, limit) {
-  if (typeof value !== 'string' || value.length > limit || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return '';
-  try {
-    const bytes = base64.toByteArray(value);
-    let escaped = '';
-    for (const byte of bytes) escaped += '%' + byte.toString(16).padStart(2, '0');
-    return decodeURIComponent(escaped).replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
-  } catch { return ''; }
-}
+const label = (text, limit) => typeof text === 'string' && text.length <= limit
+  ? text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e]/g,' ').replace(/\s+/g,' ').trim() : '';
 
-export function programs(raw) {
-  if (!Array.isArray(raw?.epg_listings) || raw.epg_listings.length > 24) return [];
-  const rows = [];
-  for (const entry of raw.epg_listings) {
-    const start = Number(entry?.start_timestamp) * 1000;
-    const end = Number(entry?.stop_timestamp ?? entry?.end_timestamp) * 1000;
-    if (!(start >= 946684800000 && end <= 4102444800000 && end > start && end - start <= 86400000)) continue;
-    const title = text(entry.title, 1024);
-    if (title) rows.push({title, start, end, art: artwork(entry.cover) || artwork(entry.image),
-      description: text(entry.description, 8192)});
+export function programs(raw, id) {
+  const listings = raw?.channels?.[id];
+  if (!Array.isArray(listings)) return [];
+  const byTime = new Map();
+  for (const entry of listings.slice(0,64)) {
+    const {start,end} = entry || {};
+    const title = label(entry?.title,512);
+    if (!title || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || end <= start || end > 8640000000000000 || byTime.has(start)) continue;
+    byTime.set(start, {title, start, end, art: artwork(entry.cover) || artwork(entry.image),
+      description: label(entry.description,8192)});
   }
-  return rows.sort((a, b) => a.start - b.start);
+  const rows = [...byTime.values()].sort((a,b) => a.start - b.start);
+  for (let i=1; i<rows.length; i++) rows[i-1].end=Math.min(rows[i-1].end,rows[i].start);
+  return rows;
 }
 
 export function onAir(rows, time) {

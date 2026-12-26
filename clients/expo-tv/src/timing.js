@@ -1,7 +1,9 @@
 import * as SecureStore from 'expo-secure-store';
 
 const labels = {
-  provider: 'Kişisel hat doğrulama',
+  provider: 'Montana profil doğrulama',
+  movies: 'Girişten film satırına',
+  moviePage: 'Film listesinin açılması',
   catalog: 'Girişten kataloğa',
   row: 'Girişten ilk satıra',
   art: 'Girişten ilk afişe',
@@ -28,6 +30,7 @@ let lastSaved = Promise.resolve();
 let boot = performance.now();
 let playbackId = 0;
 let selection;
+let moviePageStart;
 
 export function beginLibrary() {
   boot = performance.now();
@@ -35,7 +38,17 @@ export function beginLibrary() {
   for (const key of Object.keys(result)) delete result[key];
 }
 
+export function beginMoviePage() {
+  moviePageStart = performance.now();
+  delete result.moviePage;
+}
+
 export function markLibrary(key) {
+  if (key === 'moviePage') {
+    if (moviePageStart != null) result.moviePage = Math.round(performance.now() - moviePageStart);
+    moviePageStart = undefined;
+    return;
+  }
   if (result[key] == null) {
     result[key] = Math.round(performance.now() - boot);
   }
@@ -91,7 +104,7 @@ function persist() {
 export async function readTimes() {
   let values = result;
   let heading = '';
-  if (!Object.keys(values).some(key => !['provider', 'catalog', 'row', 'art'].includes(key))) {
+  if (!Object.keys(values).length) {
     try {
       await lastSaved;
       const previous = JSON.parse(await SecureStore.getItemAsync(storageKey));

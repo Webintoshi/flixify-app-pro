@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Flixify TV 2.0.18 Test", "slug": "flixify-expo-tv", "version": "2.0.18",
+    "name": "Flixify TV 2.0.19 Test", "slug": "flixify-expo-tv", "version": "2.0.19",
     "platforms": ["android"], "orientation": "landscape", "userInterfaceStyle": "dark",
     "icon": "./assets/app_icon.png",
     "android": {
       "package": "vip.flixify.tv.expo.preview",
-      "versionCode": 20019,
+      "versionCode": 20020,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",

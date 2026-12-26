@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import java.util.concurrent.Executors
 
 /** A single validated film/episode. Never opens another continuous playback stream. */
@@ -146,9 +147,9 @@ private class PreviewFile(private val uri: Uri) {
     blocks[start]?.let { return it }
     charge()
     val url = URL(uri.toString())
-    if (url.protocol != "http" || url.authority != uri.encodedAuthority) throw IOException("Invalid source")
+    if (!PlaybackSource.allowedUri(uri) || url.authority != uri.encodedAuthority) throw IOException("Invalid source")
     val end = start + BLOCK_SIZE - 1
-    val connection = url.openConnection() as HttpURLConnection
+    val connection = url.openConnection() as HttpsURLConnection
     try {
       connection.instanceFollowRedirects = false
       connection.useCaches = false

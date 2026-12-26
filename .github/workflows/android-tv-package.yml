@@ -61,7 +61,7 @@ jobs:
           bt="$ANDROID_HOME/build-tools/36.0.0"
           apk=clients/expo-tv/android/app/build/outputs/apk/release/app-release-unsigned.apk
           "$bt/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='vip.flixify.tv.expo.preview' versionCode='20019' versionName='2.0.18'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='vip.flixify.tv.expo.preview' versionCode='20020' versionName='2.0.19'" "$RUNNER_TEMP/badging.txt"
           grep -F "minSdkVersion:'24'" "$RUNNER_TEMP/badging.txt"
           grep -E '^leanback-launchable-activity:' "$RUNNER_TEMP/badging.txt"
           if grep -E '^application-debuggable|SYSTEM_ALERT_WINDOW|EXTERNAL_STORAGE|USE_BIOMETRIC|USE_FINGERPRINT|VIBRATE' "$RUNNER_TEMP/badging.txt"; then exit 1; fi

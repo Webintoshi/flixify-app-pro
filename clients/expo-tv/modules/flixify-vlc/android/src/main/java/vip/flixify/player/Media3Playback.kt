@@ -1,7 +1,6 @@
 package vip.flixify.player
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -63,12 +63,9 @@ internal class Media3Playback(
         }
       }
     }
-
-    fun supports(uri: Uri): Boolean = when (uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)) {
-      "mp4", "m4v", "mkv", "mov", "webm", "ts", "m3u8" -> true
-      else -> false
-    }
   }
+
+  private class UntrustedMedia : java.io.IOException("Invalid media origin")
 
   private class Session(val media: MediaItem, val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
     val firstDataAt = AtomicLong(-1L)
@@ -96,7 +93,9 @@ internal class Media3Playback(
 
   fun canSwitchChannel() = player != null && session?.live == true
 
-  fun open(uri: Uri, live: Boolean, expiresAt: Long, paused: Boolean, requestedAt: Long, initialPositionMs: Long) {
+  fun open(request: PlaybackSource, paused: Boolean, requestedAt: Long, initialPositionMs: Long) {
+    val live = request.live
+    val expiresAt = request.expiresAt
     val reused = player?.takeIf { live && canSwitchChannel() }
     if (reused == null) close() else {
       detachSession()
@@ -113,11 +112,15 @@ internal class Media3Playback(
     }
     // An HTTP exception can contain the temporary playback URI.
     androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
-    val item = MediaItem.Builder().setUri(uri)
-    if (uri.lastPathSegment?.endsWith(".m3u8", ignoreCase = true) == true) {
-      item.setMimeType(MimeTypes.APPLICATION_M3U8)
+    // Montana returns signed CDN URLs that may have no file extension.
+    val mime = when (request.mediaType) {
+      "hls" -> MimeTypes.APPLICATION_M3U8
+      "mp4" -> MimeTypes.VIDEO_MP4
+      "webm" -> MimeTypes.VIDEO_WEBM
+      else -> return fail()
     }
-    val source = Session(item.build(), live, expiresAt, requestedAt)
+    val item = MediaItem.Builder().setUri(request.uri).setMimeType(mime).build()
+    val source = Session(item, live, expiresAt, requestedAt)
     session = source
     val exo = reused ?: try {
       val load = DefaultLoadControl.Builder()
@@ -203,6 +206,7 @@ internal class Media3Playback(
         if (session !== source) return
         val response = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
         when {
+          generateSequence<Throwable>(error) { it.cause }.any { it is UntrustedMedia } -> fail()
           response?.responseCode == 401 || response?.responseCode == 403 -> fail()
           source.hasFrame && (source.live || error.cause is java.io.IOException) ->
             scheduleRecovery("error-${error.errorCode}")
@@ -233,7 +237,15 @@ internal class Media3Playback(
       .setConnectTimeoutMs(8_000)
       .setReadTimeoutMs(12_000)
       .setTransferListener(firstBytes(source))
-    val next = DefaultMediaSourceFactory(http).createMediaSource(source.media)
+    // HLS playlists may contain absolute URLs for renditions, keys and segments.
+    // Validate those requests too, before handing them to the network stack.
+    val checked = ResolvingDataSource.Factory(http, object : ResolvingDataSource.Resolver {
+      override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+        if (!PlaybackSource.allowedUri(dataSpec.uri)) throw UntrustedMedia()
+        return dataSpec
+      }
+    })
+    val next = DefaultMediaSourceFactory(checked).createMediaSource(source.media)
     if (!source.live && positionMs > 0L) exo.setMediaSource(next, positionMs)
     else exo.setMediaSource(next)
     exo.prepare()

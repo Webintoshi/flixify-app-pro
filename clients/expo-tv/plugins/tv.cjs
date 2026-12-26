@@ -41,7 +41,7 @@ module.exports = function tv(config) {
     await fs.mkdir(path.join(res,'xml'), {recursive:true});
     await fs.mkdir(path.join(res,'drawable-nodpi'), {recursive:true});
     await fs.copyFile(path.join(config.modRequest.projectRoot,'assets/tv_banner.png'), path.join(res,'drawable-nodpi/tv_banner.png'));
-    await fs.writeFile(path.join(res,'xml/flixify_network.xml'), '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">tv.flixify.vip</domain></domain-config></network-security-config>');
+    await fs.writeFile(path.join(res,'xml/flixify_network.xml'), '<network-security-config><base-config cleartextTrafficPermitted="false"/></network-security-config>');
     return config;
   }]);
 };

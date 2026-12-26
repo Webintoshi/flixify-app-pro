@@ -1,90 +1,67 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {categories,channels,checkSource,directoryItems,episodes,items,media,origin} from './catalog.mjs';
-import {curateChannels} from './liveLineup.mjs';
-const s={accountId:'a',sourceVersion:'line',providerOrigin:origin,username:'test',password:'x',expiresAt:new Date(Date.now()+60000).toISOString(),moviePolicy:'general-audience-only',livePolicy:{excludedIds:['2']}};
-test('requires the current origin, account, and future expiry',()=>{
-  assert.equal(checkSource(s,'a'),s);
-  for(const changes of [{providerOrigin:'https://old.invalid'},{expiresAt:'invalid'},{accountId:'b'},{moviePolicy:'other'}])
-    assert.throws(()=>checkSource({...s,...changes},'a'));
-});
-test('general-audience categories follow Mac policy',()=>{
-  const rows=['TR | Vizyon Filmler (Yerli)','TR | Unknown','18+'].map((category_name,i)=>({category_id:i+1,category_name}));
-  assert.equal(categories(s,'movie',rows).length,1);
+import {artwork, catalogItem, catalogPage, episodes, shelfPage, titleItem} from './catalog.mjs';
+
+const source = {sourceVersion:'montana-test-profile'};
+const categories = [{id:'45',name:'Klasikler'}, {id:'110',name:'Yeni'}];
+const art = 'https://vod-posters-cdn.montanaiptv.app/posters/a.jpg';
+const movie = {kind:'movie', id:'88', title:'Bir film', categoryId:'110', category:'Yeni', poster:art, year:'2022'};
+const card = catalogItem(source, 'movie', movie);
+
+test('Montana rows preserve the server order, authorized categories and distinct identifiers', () => {
+  const page = catalogPage(source,'movie',{categories, total:6400, more:true,
+    items:[movie, {...movie, id:'17',categoryId:'45'}, movie, {...movie,id:'32',categoryId:'501'},
+      {...movie,kind:'series'}, {...movie, id:'-4'}, {...movie, title:'<b>X</b>'}]});
+  assert.deepEqual(page.groups, [categories[0], {id:'110', name:'En Yeni Filmler'}]);
+  assert.deepEqual(page.rows.map(x => x.id), ['88','17']);
+  assert.equal(page.total,6400);
+  assert.equal(page.rows[0].scope,source.sourceVersion);
+  assert.equal(card.year,2022);
+  assert.equal(card.art,art);
+  assert.deepEqual(catalogPage(source,'movie',{categories, total:1, items:[movie]},'45').rows,[]);
+  assert.deepEqual(catalogPage(source,'movie',{categories:[], total:1, items:[movie]}).rows,[]);
 });
 
-test('the Mac movie rules select Turkish audio and keep sequels and conflicting identities separate', () => {
-  const groups = [
-    {id: '1', name: 'TR | Seri Filmler'},
-    {id: '2', name: 'TR | HBOMAX FİLM'},
-  ];
-  const movie = (stream_id, category_id, name, metadata = {}) =>
-    ({stream_id, category_id, name, container_extension: 'mp4', ...metadata});
-  const name = 'Uzun Yol: Bölüm 2';
-  const rows = [
-    movie(101, 1, name + ' - 2011'),
-    movie(201, 2, name + ' - 2011 [4K]', {audio_tracks: [{tags: {language: 'deu'}}, {language_code: 'tur'}], tmdb_id: 45}),
-    movie(102, 2, name + ' [Altyazılı] (2011)'),
-    movie(103, 1, 'Ein langer Weg (2011)', {tmdb: '45', audio_language: 'deu'}),
-    movie(104, 1, 'Nur Deutsch [DE] (1995)'),
-    movie(105, 1, 'Uzun Yol: Bölüm 1 - 2010'),
-    movie(106, 1, 'Aynı İsim (2000)'),
-    movie(107, 1, 'Aynı İsim (2020)'),
-    movie(108, 1, 'Aynı Film (2000)', {tmdb_id: 10}),
-    movie(109, 1, 'Aynı Film (2000)', {tmdb_id: 11}),
-    movie(110, 1, 'Aynı Film (2000)'),
-    movie(111, 1, 'data:image/png;base64,abcd'),
-    movie(112, 1, 'Orijinal Sesli Kopya [TR Sub] (2022)'),
-  ];
-  for (const input of [rows, [...rows].reverse()]) {
-    const result = directoryItems(s, 'movie', groups, input);
-    assert.deepEqual(result.map(item => item.id).sort(), ['105', '106', '107', '108', '109', '110', '201']);
-    const picked = result.find(item => item.id === '201');
-    assert.equal(picked.year, 2011);
-    assert.deepEqual(picked.groupIds.sort(), ['1', '2']);
-    assert.deepEqual(picked.aliases.sort(), ['101', '102', '103']);
-    assert.equal(media(s, picked), origin + '/movie/test/x/201.mp4');
+test('malformed responses and untrusted media data never produce playable URLs', () => {
+  for (const raw of [{}, {categories, total:1, items:null}, {categories, total:61, items:Array(61).fill(movie)}]) {
+    assert.throws(() => catalogPage(source,'movie',raw));
   }
+  assert.equal(catalogItem({}, 'movie', movie),null);
+  const item = catalogItem(source,'movie',{...movie, extension:'mp4', url:'https://example.org/play', token:'example'});
+  assert.deepEqual(item,card);
+  for (const url of [art + '?signature=1', 'https://image.tmdb.org.evil.org/1', 'https://viewer@image.tmdb.org/1',
+    'http://image.tmdb.org/1', '/izle/posters/1', 'https://example.org/1']) assert.equal(artwork(url),'');
+  assert.equal(artwork('https://image.tmdb.org/t/p/w500/1'),'https://image.tmdb.org/t/p/w500/1');
 });
 
-test('catalog uses matching artwork for untimed titles and keeps ambiguous titles distinct', () => {
-  const row = (stream_id, name, stream_icon) => ({stream_id, name, stream_icon, category_id: '1', container_extension: 'mp4'});
-  const art = 'https://art.example/poster.jpg';
-  const result = items(s, 'movie', {id: '1', name: 'TR | Aile'}, [
-    row(1, 'Eski Bahçe [HD]', art),
-    row(2, 'Eski Bahçe Türkçe Dublaj', art),
-    row(3, 'Yıl Bilinmiyor [HD]', ''),
-    row(4, 'Yıl Bilinmiyor [TR]', ''),
-    row(5, 'Bilinmeyen (2024) [TR]', 'https://art.example/remake.jpg'),
-    row(6, 'Bilinmeyen (1984) [TR]', 'https://art.example/remake.jpg'),
-    row(7, 'Tarih - 2024 [TR]', ''),
-    row(8, 'Tarih - 2024 [TR]', ''),
-  ]);
-  assert.deepEqual(result.map(item => item.id), ['2', '3', '4', '5', '6', '7']);
-  assert.equal(result[0].aliases[0], '1');
-  assert.equal(result[5].aliases[0], '8');
-});
-test('excluded channels and unrelated rows never reach playback',()=>{
-  const raw=[1,2,3].map(stream_id=>({stream_id,name:'channel',category_id:stream_id===3?'9':'1'}));
-  const result=items(s,'live',{id:'1'},raw);
-  assert.equal(result.length,1);assert.equal(media(s,result[0]),origin+'/live/test/x/1.ts');
-  for(const patch of [{id:'2'},{id:'../'},{scope:'stale'}])assert.throws(()=>media(s,{...result[0],...patch}));
-});
-test('series episodes use the series path and the current source',()=>{
- const [ep]=episodes(s,{scope:'line'},{episodes:{1:[{id:42,title:'Pilot',container_extension:'mkv'}]}});
- assert.equal(media(s,ep),origin+'/series/test/x/42.mkv');
+test('shelves follow the permitted latest movie row and fall back to the first permitted row', () => {
+  const older = {...movie,categoryId:'45',id:'1'};
+  const body = {categories, total:3500, shelves:[{id:'45',items:[older]},{id:'110',items:[movie]}]};
+  assert.deepEqual(shelfPage(source,'movie',body).rows,[card]);
+  const restricted = shelfPage(source,'movie',{...body, categories:[categories[0]]});
+  assert.deepEqual(restricted.rows.map(item => item.id),['1']);
 });
 
-test('live channels use the Mac national lineup and select a playable variant', () => {
-  const groups = [{id:'10', name:'TR:ULUSAL'}, {id:'20', name:'DE:ULUSAL'}];
-  const raw = [
-    [11, 10, 'TR • ATV FHD'], [12, 10, 'TR • Star TV RAW'], [13, 10, 'TR • TRT 1 HEVC'],
-    [14, 20, 'DE • ATV FHD'], [15, 10, 'TRT 4K'], [16, 10, 'Sifir Panel Bilgilendirme Kanalı'],
-    [17, 10, 'TR • TRT 1 HD'], [2, 10, 'TR • TRT 1 FHD'],
-  ].map(([stream_id, category_id, name]) => ({stream_id, category_id, name}));
-  const lineup = curateChannels(channels(s, groups, raw));
-  assert.deepEqual(lineup.map(({id, country, liveCategory}) => [id, country, liveCategory]), [
-    ['17', 'tr', 'national'], ['12', 'tr', 'national'], ['11', 'tr', 'national'], ['14', 'de', 'national'],
-  ]);
-  assert.equal(media(s, lineup[0]), origin+'/live/test/x/17.ts');
+test('title metadata enriches only the matching profile and item', () => {
+  const raw = {id:'88',kind:'movie',title:'Başlık',overview:'Bir gün',genres:['Dram','Tarih'],durationMinutes:95,
+    backdrop:'https://image.tmdb.org/t/p/w780/1',poster:'https://example.org/untrusted'};
+  const detailed = titleItem(source,card,raw);
+  assert.equal(detailed.plot,'Bir gün');
+  assert.equal(detailed.art,art);
+  assert.equal(detailed.backdrop,raw.backdrop);
+  assert.deepEqual(detailed.tags,['Dram','Tarih','95 dk']);
+  assert.throws(() => titleItem(source,card,{...raw, id:'10'}));
+  assert.throws(() => titleItem({sourceVersion:'new'},card,raw));
+});
+
+test('series paths use the parent and episode ids with scoped, ordered chapters', () => {
+  const series = {...card,kind:'series'};
+  const raw = {episodes:[{id:'12',season:2,number:1}, {id:'1',season:0,number:3,title:'Özel'},
+    {id:'4',season:1,number:5}, {id:'4',season:2,number:0}, {id:'1/2',season:0,number:1}]};
+  const rows = episodes(source,series,raw);
+  assert.deepEqual(rows.map(item => item.id),['1','4','12']);
+  assert.ok(rows.every(item => item.kind === 'episode' && item.seriesId === series.id && item.scope === series.scope));
+  assert.deepEqual(episodes(source,series,{episodes:[]}),[]);
+  assert.throws(() => episodes(source,card,raw));
+  assert.throws(() => episodes({sourceVersion:'new'},series,raw));
 });

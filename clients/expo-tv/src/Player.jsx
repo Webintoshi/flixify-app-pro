@@ -7,7 +7,7 @@ import {canPreview, clock} from './scenePreview.mjs';
 import PlayerTimeline from './PlayerTimeline';
 import PlayerPanel from './PlayerPanel';
 import PlayerGuide, {LiveInfo} from './PlayerGuide';
-import {beginPlayback, firstData, firstFrame, recovered, startupStages} from './timing';
+import {firstData, firstFrame, recovered, startupStages} from './timing';
 
 const icons = {
   play: require('../assets/player/play.png'),
@@ -43,6 +43,9 @@ class SurfaceBoundary extends React.Component {
   state = {failed: false};
   static getDerivedStateFromError() { return {failed: true}; }
   componentDidCatch() { this.props.onFailure(); }
+  componentDidUpdate(previous) {
+    if (this.state.failed && previous.selection !== this.props.selection) this.setState({failed: false});
+  }
   render() { return this.state.failed ? null : this.props.children; }
 }
 
@@ -100,7 +103,8 @@ function channelFocus(previous, canGoBack, canGoForward) {
 }
 
 export default function Player({
-  uri, title, kind, live, audioOnly, expiresAt, measurementId, previousChannel, nextChannel,
+  uri, mediaType, title, kind, live, audioOnly, expiresAt, measurementId, previousChannel, nextChannel,
+  initialPositionMs = 0, renewPlayback,
   channels = [], channelIndex = -1, chooseChannel, guideFor, requestGuide, onDisplayed,
   episodes, currentEpisode, chooseEpisode, nextEpisode, options, changeOptions, close,
 }) {
@@ -114,8 +118,8 @@ export default function Player({
   const preview = useRef(null);
   const serial = useRef(0);
   const progressRef = useRef(initialProgress);
-  const [request, setRequest] = useState({selection: measurementId, id: measurementId, attempt: 0, initialPositionMs: 0});
-  const lastPosition = useRef(0);
+  const [selection, setSelection] = useState(measurementId);
+  const lastPosition = useRef(initialPositionMs);
   const displayed = useRef(null);
   const trackOperation = useRef(0);
   const lastControl = useRef('play');
@@ -134,12 +138,12 @@ export default function Player({
   const [tracksLoading, setTracksLoading] = useState(false);
   const [trackError, setTrackError] = useState('');
 
-  // Apply the new channel and its playback state in one commit. Keep the mounted
-  // surface (including the retry key) and prefer the button that changed channel.
-  if (request.selection !== measurementId) {
+  // Keep the video surface mounted while switching authorized live channels.
+  if (selection !== measurementId) {
     const target = channelFocus(lastControl.current, previousChannel, nextChannel);
     progressRef.current = initialProgress;
-    setRequest({selection: measurementId, id: measurementId, attempt: request.attempt, initialPositionMs: 0});
+    lastPosition.current = initialPositionMs;
+    setSelection(measurementId);
     setPaused(false);
     setStatus('opening');
     setProgress(initialProgress);
@@ -216,7 +220,7 @@ export default function Player({
 
   function button(id, icon, title, action, disabled = false) {
     return <Control icon={icon} label={title} disabled={disabled} compact={compact}
-      preferred={!disabled && id === (terminal ? (status === 'expired' ? 'back' : 'play') : focusTarget)}
+      preferred={!disabled && id === (terminal ? (renewPlayback ? 'play' : 'back') : focusTarget)}
       onFocus={() => {
         lastControl.current = id;
         if (focusTarget) setFocusTarget(null);
@@ -284,16 +288,8 @@ export default function Player({
   }
 
   function restart() {
-    const initialPositionMs = !live && status === 'error' ? lastPosition.current : 0;
-    lastPosition.current = initialPositionMs;
-    progressRef.current = initialProgress;
-    setRequest({selection: measurementId, id: beginPlayback(kind), attempt: request.attempt + 1, initialPositionMs});
-    setShowTools(true);
-    setImmersive(false);
-    setStatus('opening');
-    setPaused(false);
-    setProgress(initialProgress);
-    setFocusTarget('play');
+    // A retry needs fresh authorization. Never reopen a stale CDN ticket.
+    renewPlayback?.(!live && status !== 'ended' ? lastPosition.current : 0);
   }
 
   function fullscreen() {
@@ -324,28 +320,30 @@ export default function Player({
 
   // A previous decoder may still have queued events when the next channel opens.
   const current = handle => ({nativeEvent}) => {
-    if (nativeEvent.measurementId === request.id) handle(nativeEvent);
+    if (nativeEvent.measurementId === measurementId) handle(nativeEvent);
   };
 
   const video = useMemo(() => (
-    <SurfaceBoundary key={request.attempt} onFailure={() => setStatus('error')}>
-      <PlayerSurface ref={surface} source={uri} paused={effectivePause} expiresAt={expiresAt} audioOnly={audioOnly} style={styles.surface}
-        measurementId={request.id} initialPositionMs={request.initialPositionMs}
+    <SurfaceBoundary selection={measurementId} onFailure={() => setStatus('error')}>
+      <PlayerSurface ref={surface} source={uri} mediaType={mediaType} live={live} paused={effectivePause}
+        expiresAt={expiresAt} audioOnly={audioOnly} style={styles.surface}
+        measurementId={measurementId} initialPositionMs={initialPositionMs}
         volume={options.volume} speed={options.speed} fillScreen={options.fillScreen}
         onPlaybackState={current(event => setStatus(event.state))}
-        onFirstData={current(() => firstData(request.id))}
+        onFirstData={current(() => firstData(measurementId))}
         onFirstFrame={current(() => {
-          if (displayed.current === request.id) return;
-          displayed.current = request.id;
-          firstFrame(request.id);
+          if (displayed.current === measurementId) return;
+          displayed.current = measurementId;
+          firstFrame(measurementId);
           callbacks.current?.onDisplayed?.();
         })}
-        onStartup={current(event => startupStages(request.id, event))}
+        onStartup={current(event => startupStages(measurementId, event))}
         onPreview={current(event => preview.current?.receive(event))}
-        onRecovered={current(event => recovered(request.id, event.elapsedMs))}
+        onRecovered={current(event => recovered(measurementId, event.elapsedMs))}
         onProgress={current(event => callbacks.current?.reportProgress(event))}/>
     </SurfaceBoundary>
-  ), [request, uri, effectivePause, expiresAt, audioOnly, options.volume, options.speed, options.fillScreen]);
+  ), [measurementId, uri, mediaType, live, effectivePause, expiresAt, audioOnly, initialPositionMs,
+    options.volume, options.speed, options.fillScreen]);
 
   return <View style={styles.screen}>
     {video}
@@ -372,7 +370,7 @@ export default function Player({
           </>}
         <View style={[styles.controls, compact && styles.tight]}>
           {terminal
-            ? button('play', 'retry', 'Tekrar aç', restart, status === 'expired')
+            ? button('play', 'retry', 'Tekrar aç', restart, !renewPlayback)
             : button('play', paused ? 'play' : 'pause', playLabel, () => setPaused(value => !value))}
           {live ? <>
             {button('previous', 'previous', 'Önceki kanal', previousChannel, !previousChannel)}
@@ -385,7 +383,7 @@ export default function Player({
           {live
             ? button('guide', 'guide', 'Mini rehber', () => openPanel('guide'), !canBrowse || status === 'expired')
             : button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
-          <ControlCaption key={request.id} ref={caption} target={focusTarget} compact={compact}
+          <ControlCaption key={measurementId} ref={caption} target={focusTarget} compact={compact}
             playLabel={playLabel} previewable={previewable}/>
           {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
@@ -404,7 +402,7 @@ export default function Player({
       channels={channels} channelIndex={channelIndex} chooseChannel={chooseChannel}
       guideFor={guideFor} requestGuide={requestGuide} close={closePanel}/>}
     {previewOpen && !terminal && <ScenePreview ref={preview} surface={surface} serial={serial}
-      measurementId={request.id} initial={progress.positionMs} duration={progress.durationMs}
+      measurementId={measurementId} initial={progress.positionMs} duration={progress.durationMs}
       close={closePanel} onSeek={positionMs => {
         lastPosition.current = positionMs;
         progressRef.current = {...progressRef.current, positionMs};

@@ -1,9 +1,9 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, BackHandler, FlatList, Image, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
+import {ActivityIndicator, Alert, BackHandler, FlatList, Image, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import {requireOptionalNativeModule} from 'expo';
-import {episodes, media} from './catalog.mjs';
+import {episodes, titleItem} from './catalog.mjs';
 import {
-  browseKinds, catalogChoices, countryLabel, groupLabel, itemKey, liveFilters, liveShortcuts, matchesCategory,
+  allowedKinds, catalogChoices, countryLabel, groupLabel, itemKey, liveFilters, liveShortcuts, matchesCategory,
   queryMatcher, matchingFavoriteIds, pageForIndex, shelf, slicePage, spotlights,
 } from './browseCatalog.mjs';
 import {Action, ChoiceDialog, EntryDialog, ItemDialog, colors} from './browseControls';
@@ -11,16 +11,16 @@ import {BrowseHeader, ChannelRow, Pager, PosterTile, Rail, Status, destinations}
 import useBrowseCatalog from './useBrowseCatalog';
 import useFavorites from './useFavorites';
 import {Title, Copy, Button} from './ui';
-import {beginPlayback} from './timing';
+import {resolvePlayback} from './montanaPlayback.mjs';
+import {beginMoviePage, beginPlayback} from './timing';
 import Player, {initialPlayerOptions} from './Player';
 import Account from './Account';
 import TvHome from './TvHome';
 import TvLive from './TvLive';
 import useProgramGuide from './useProgramGuide';
-import {homeWindow, recentLineup} from './programGuide.mjs';
+import {homeWindow} from './programGuide.mjs';
 
 const empty = [];
-const previews = ['preview:movie', 'preview:series', 'live'];
 const prompts = {
   home: 'Katalogda ara', live: 'Bu kategoride kanal ara', movie: 'Filmlerde ara',
   series: 'Dizilerde ara', favorites: 'Favorilerde ara',
@@ -35,11 +35,7 @@ function useNavigationSound() {
     } catch {
       cue.current = null;
     }
-    const timer = setTimeout(() => {
-      try { requireOptionalNativeModule('FlixifyVlc')?.warmUp().catch(() => {}); } catch {}
-    }, 150);
     return () => {
-      clearTimeout(timer);
       cue.current?.stop().catch(() => {});
     };
   }, []);
@@ -67,7 +63,7 @@ function EpisodeList({parts, lastId, start, back}) {
   </View>;
 }
 
-export default function Browse({source, logout, recheck, loadAccount, requestFavorites}) {
+export default function Browse({source, logout, recheck, loadAccount, onSelectProfile}) {
   const {width, height} = useWindowDimensions();
   const railWidth = 58;
   const gutter = width >= 850 ? 22 : 15;
@@ -84,9 +80,11 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const grid = gridCategory !== '';
   const hubOrigin = useRef(null);
   const [homeAnchor, setHomeAnchor] = useState('');
-  const [recentIds, setRecentIds] = useState([]);
+  const [recentChannels, setRecentChannels] = useState([]);
   const [revision, reload] = useState(0);
-  const [packageTitle, setPackageTitle] = useState('');
+  const packageTitle = source.profile.name;
+  const browseKinds = allowedKinds(source.family);
+  const previews = browseKinds.map(kind => kind === 'live' ? kind : 'preview:' + kind);
   const [dialog, setDialog] = useState(null);
   const [detail, setDetail] = useState(null);
   const [playing, setPlaying] = useState(null);
@@ -99,15 +97,16 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const lastEpisode = useRef(null);
   const initialFocus = useRef(true);
   const cue = useNavigationSound();
-  const favorites = useFavorites(source, requestFavorites);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    loadAccount(controller.signal).then(user => {
-      if (!controller.signal.aborted) setPackageTitle(user.activePackage?.title || '');
-    }).catch(() => {});
-    return () => controller.abort();
-  }, [source.accountId, loadAccount]);
+  const favorites = useFavorites(source, screen === 'live' ? 'live' : screen === 'favorites');
+  const pendingPlay = useRef(null);
+  const [resolving, setResolving] = useState(false);
+  const cancelPlayback = useCallback(() => {
+    pendingPlay.current?.abort();
+    pendingPlay.current = null;
+    setResolving(false);
+  }, []);
+  useEffect(() => () => pendingPlay.current?.abort(), []);
+  useEffect(() => { cancelPlayback(); }, [screen, query, category, gridCategory, channelCategory, country, cancelPlayback]);
 
   const home = screen === 'home';
   const live = screen === 'live';
@@ -124,7 +123,10 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   if (dialog?.type === 'search' && (dialog.global || showHome)) {
     for (const kind of browseKinds) required.add(kind);
   }
-  const {read: catalog, values} = useBrowseCatalog(source, revision, [...required].join(','));
+  const {read: catalog, values, pageView: remotePage, total: remoteTotal} = useBrowseCatalog(
+    source, revision, [...required].join(','),
+    {screen, category, query, page, country, channelCategory:gridCategory || channelCategory, grid, favoriteRows:favorites.rows}
+  );
 
   useEffect(() => {
     let active = true;
@@ -132,56 +134,37 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     setSummary(null);
     setDetailError('');
     if (!detail || detail.kind === 'live') return;
-    const readSummary = raw => {
-      const info = raw?.info;
-      const plot = typeof info?.plot === 'string' ? info.plot.trim() : '';
-      const tags = [info?.genre, info?.duration].filter(value => typeof value === 'string' && value.trim());
-      return {key: itemKey(detail), plot, tags};
-    };
+    const path = 'title/' + detail.kind + '/' + detail.id;
+    catalog.cached(path, () => catalog.request(path)).then(raw => {
+      if (active) setSummary({...titleItem(source, detail, raw), key:itemKey(detail)});
+    }).catch(() => {}); // Metadata is optional. Never hold up playback for the description.
     if (detail.kind === 'series') {
-      async function loadEpisodes() {
-        let reason = 'Bölüm bulunamadı.';
-        for (const id of [detail.id, ...(detail.aliases || [])]) {
-          if (!active) return;
-          try {
-            const raw = await catalog.cached('series-info:' + id, () => catalog.request('get_series_info', {series_id: id}));
-            if (!active) return;
-            const list = episodes(source, detail, raw);
-            if (!list.length) continue;
-            setSummary(readSummary(raw));
-            setParts(list);
-            return;
-          } catch (error) {
-            reason = error.message;
-          }
-        }
-        if (active) setDetailError(reason);
-      }
-      void loadEpisodes();
-    } else {
-      catalog.cached('movie-info:' + detail.id, () => catalog.request('get_vod_info', {vod_id: detail.id})).then(raw => {
-        if (active) setSummary(readSummary(raw));
-      }).catch(() => {});
+      const series = 'series/' + detail.id;
+      catalog.cached(series, () => catalog.request(series)).then(raw => {
+        if (!active) return;
+        const list = episodes(source, detail, raw);
+        if (!list.length) throw Error('Bölüm bulunamadı.');
+        setParts(list);
+      }).catch(error => { if (active) setDetailError(error.message); });
     }
     return () => { active = false; };
   }, [detail, catalog, source]);
 
   const channels = values.live?.rows ?? empty;
-  const recentChannels = useMemo(() => recentLineup(channels, recentIds), [channels, recentIds]);
-  const favoriteChannels = useMemo(() => {
-    if (!live || !favorites.keys.size) return empty;
-    return channels.filter(item => (!country || item.country === country) && matchingFavoriteIds(favorites.keys, item).length);
-  }, [channels, country, favorites.keys, live]);
-  const baseLive = useMemo(() => liveFilters(channels, country, gridCategory || channelCategory, grid),
-    [channels, country, channelCategory, gridCategory, grid]);
+  const favoriteChannels = useMemo(() => !live ? empty : favorites.rows.filter(item =>
+    item.kind === 'live' && item.scope === source.sourceVersion && (!country || item.country === country)
+  ), [country, favorites.rows, live, source]);
+  const baseLive = useMemo(() => liveFilters(channels, country, gridCategory || channelCategory, grid || !!query, values.live?.groups),
+    [channels, country, channelCategory, gridCategory, grid, query, values.live?.groups]);
   const liveView = useMemo(() => {
-    if (!live || grid) return baseLive;
+    if (!live || grid || query) return baseLive;
     const recent = country ? recentChannels.filter(item => item.country === country) : recentChannels;
     return liveShortcuts(baseLive, channelCategory, favoriteChannels, recent);
-  }, [live, grid, baseLive, country, channelCategory, favoriteChannels, recentChannels]);
+  }, [live, grid, query, baseLive, country, channelCategory, favoriteChannels, recentChannels]);
   const baseKey = baseKinds.join(',');
   const rows = useMemo(() => {
     if (showHome || account) return empty;
+    if (remotePage) return remotePage.rows;
     const usePreview = home && query && !category;
     const candidates = live ? liveView.rows : baseKey.split(',').filter(Boolean).flatMap(kind =>
       values[kind]?.rows ?? (usePreview ? values['preview:' + kind]?.rows : null) ?? empty
@@ -191,8 +174,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       matchesCategory(item, category) && matchesQuery(item) &&
       (!saved || matchingFavoriteIds(favorites.keys, item).length > 0)
     );
-  }, [showHome, home, account, live, liveView.rows, baseKey, values, category, query, saved, favorites.keys]);
-  const pageView = useMemo(() => slicePage(rows, page), [rows, page]);
+  }, [remotePage, showHome, home, account, live, liveView.rows, baseKey, values, category, query, saved, favorites.keys]);
+  const pageView = useMemo(() => remotePage ?? slicePage(rows, page), [remotePage, rows, page]);
   const categoryScope = menuKinds.join(',');
   const choices = useMemo(() => home || vod
     ? catalogChoices(values, categoryScope.split(',')) : empty, [home, vod, values, categoryScope]);
@@ -206,7 +189,6 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const movieShelf = useMemo(() => shelf('movie', values['preview:movie']?.rows ?? values.movie?.rows ?? empty), [values]);
   const seriesShelf = useMemo(() => shelf('series', values['preview:series']?.rows ?? values.series?.rows ?? empty), [values]);
   const homeChannels = useMemo(() => homeWindow(channels, homeAnchor), [channels, homeAnchor]);
-  const {guideFor, requestGuide} = useProgramGuide(source, channels, playing?.live ? playing.id : null);
   const liveHub = live && !grid && !query && rows.length > 0;
   const featured = useMemo(() => spotlights(movieShelf.rows, seriesShelf.rows), [movieShelf, seriesShelf]);
   const channelGrid = live || rows.length > 0 && rows.every(item => item.kind === 'live');
@@ -216,6 +198,9 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const prefix = showHome ? 'home' : screen;
   const channelRows = useMemo(() => showHome ? channels : live ? rows : rows.filter(item => item.kind === 'live'),
     [showHome, live, channels, rows]);
+  const guideChannels = useMemo(() => showHome ? [...channelRows, ...recentChannels] : channelRows,
+    [showHome, channelRows, recentChannels]);
+  const {guideFor, requestGuide} = useProgramGuide(source, guideChannels, playing?.live ? playing.id : null);
   const channelIndex = playing?.live ? channelRows.findIndex(item => item.id === playing.id) : -1;
   const playingEpisodes = playing?.kind === 'episode' ? parts : empty;
   const episodeIndex = playingEpisodes.findIndex(item => item.id === playing?.id);
@@ -242,12 +227,12 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     hubOrigin.current = null;
     setRailOpen(false);
     if (next === 'home') setHomeAnchor('');
+    if (next === 'movie') beginMoviePage();
     setScreen(next);
     setQuery('');
     setCategory('');
     setPage(1);
     setRestore(next === 'live' ? 'live:first' : 'rail:' + next);
-    if (next === 'favorites') favorites.reload();
   }
 
   useEffect(() => {
@@ -264,6 +249,11 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }
 
   function back() {
+    if (pendingPlay.current) {
+      cancelPlayback();
+      if (!playing && !detail) setRestore(returnTo.current);
+      return true;
+    }
     if (playing) {
       setPlaying(null);
       if (!detail) setRestore(returnTo.current);
@@ -298,37 +288,52 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
     return () => listener.remove();
   }, [playing, detail, screen, query, category, grid]);
 
-  const start = useCallback((item, channelChange = false) => {
+  const start = useCallback(async (item, channelChange = false, initialPositionMs = 0) => {
+    if (pendingPlay.current?.item === item) return;
+    cancelPlayback();
+    const controller = new AbortController();
+    pendingPlay.current = {item, abort: () => controller.abort()};
+    const timer = setTimeout(() => setResolving(true), 250);
+    controller.signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
+    const measurementId = beginPlayback(item.kind, channelChange);
     try {
-      const uri = media(source, item);
-      const measurementId = beginPlayback(item.kind, channelChange);
+      const stream = await resolvePlayback(source, item, controller.signal);
+      if (controller.signal.aborted) return;
       cue.current?.stop().catch(() => {});
       if (item.kind === 'episode') lastEpisode.current = item.id;
       setPlaying({
-        uri, id: item.id, title: item.title, kind: item.kind, live: item.kind === 'live',
-        audioOnly: item.liveCategory === 'radio', expiresAt: Date.parse(source.expiresAt), measurementId,
+        ...stream, item, id:item.id, title:item.title, kind:item.kind, initialPositionMs,
+        audioOnly:item.liveCategory === 'radio', measurementId,
       });
     } catch (error) {
-      if (detail) setDetailError(error.message);
-      else Alert.alert('Yayın açılamadı', error.message);
+      if (controller.signal.aborted) return;
+      Alert.alert('Yayın açılamadı', error.message);
+      if (!detail && !playing) setRestore(returnTo.current);
+    } finally {
+      clearTimeout(timer);
+      if (!controller.signal.aborted) {
+        pendingPlay.current = null;
+        setResolving(false);
+      }
     }
-  }, [source, cue, detail]);
+  }, [source, cue, detail, playing, cancelPlayback]);
   const open = useCallback((item, inspect, origin) => {
     setDialog(null);
     setRestore(null);
     returnTo.current = origin;
     if (inspect || item.kind === 'series') {
+      cancelPlayback();
       lastEpisode.current = null;
       setDetail(item);
     } else {
       start(item);
     }
-  }, [start]);
+  }, [start, cancelPlayback]);
   function changeChannel(index) {
     const item = channelRows[index];
     if (!item) return;
     if (showHome) setHomeAnchor(item.id);
-    else setPage(pageForIndex(rows.indexOf(item)));
+    else if (!remotePage && !liveHub) setPage(pageForIndex(rows.indexOf(item)));
     if (detail) setDetail(null);
     returnTo.current = prefix + ':' + itemKey(item);
     start(item, true);
@@ -344,6 +349,8 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   }
   function chooseCountry(entry) {
     setCountry(entry.id);
+    setChannelCategory('');
+    if (grid) setGridCategory('all');
     setPage(1);
     closeDialog();
   }
@@ -353,6 +360,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       setScreen('home');
       setCategory('');
     }
+    if (!dialog.global && liveHub && !channelCategory) setChannelCategory(liveView.selected || '');
     setQuery(text);
     setPage(1);
     closeDialog();
@@ -365,16 +373,16 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
   const showSearch = () => setDialog({type: 'search', origin: 'search'});
   const showCategories = () => setDialog({type: 'categories', origin: 'categories'});
   const showCountries = () => setDialog({type: 'countries', origin: 'countries'});
-  const count = showHome || account || (!home && !currentReady) ? undefined : rows.length;
+  const count = showHome || account || (!home && !currentReady) ? undefined : remoteTotal ?? rows.length;
   const prompt = category ? 'Bu kategoride ara' : prompts[screen];
   const listId = [screen, columns, category, live ? country : '', live ? liveView.selected : '', query, pageView.page].join('|');
-  const pager = <Pager {...pageView} select={setPage} controls={controls} jump={() => setDialog({type: 'page', origin: 'jump'})}/>;
+  const pager = <Pager {...pageView} select={next => { cancelPlayback(); setPage(next); }} controls={controls} jump={() => setDialog({type: 'page', origin: 'jump'})}/>;
   const showArchive = !showHome && !account && !liveHub;
   const categoryRows = categoryPending || categoryFailure ? choices.filter(entry => entry.id) : choices;
 
   return <View style={styles.app}>
     <View style={[styles.shell, (detail || playing) && styles.hidden]}>
-      <Rail screen={screen} expanded={railOpen} compact={height < 470} packageTitle={packageTitle} controls={controls} initial={initialFocus.current}
+      <Rail kinds={browseKinds} screen={screen} expanded={railOpen} compact={height < 470} packageTitle={packageTitle} controls={controls} initial={initialFocus.current}
         navigate={navigate} search={() => setDialog({type: 'search', global: true, origin: 'rail:search'})}/>
       <TVFocusGuideView autoFocus style={[styles.main, !showHome && !liveHub && [styles.archive, {paddingHorizontal:gutter}]]}>
         {!showHome && !liveHub && <BrowseHeader screen={screen} count={count} query={query} prompt={prompt} category={categoryTitle}
@@ -396,7 +404,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
             setPage(1);
             setRestore('live-pill:all');
           }}/>}
-        {account && <Account load={loadAccount} logout={logout}/>}
+        {account && <Account profile={source.profile} onSelectProfile={onSelectProfile} load={loadAccount} logout={logout}/>}
         {showArchive && <>
           {live && !!liveView.pills.length && <View style={styles.pills}>
             <ScrollView horizontal scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillList}>
@@ -410,7 +418,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
           </View>}
           {pending && <Status>{query ? 'Katalog aranıyor…' : 'İçerikler yükleniyor…'}</Status>}
           {!!catalogErrors.length && <Status>{catalogErrors.map(kind => destinations[kind][0]).join(', ')} yüklenemedi.</Status>}
-          {catalogErrors.length > 0 && !currentReady && <Button onPress={recheck}>Hattı doğrula</Button>}
+          {catalogErrors.length > 0 && !currentReady && <Button onPress={recheck}>Profili doğrula</Button>}
           {saved && favorites.error && <Status>Favoriler alınamadı. Yenilemeyi dene.</Status>}
           {currentReady && !pending && !rows.length && <Status>
             {saved && !query && !favorites.keys.size ? 'Favori listen henüz boş.' : 'Sonuç bulunamadı.'}
@@ -447,14 +455,14 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
         {!!parts.length && <EpisodeList parts={parts} lastId={lastEpisode.current} start={start} back={back}/>}
       </View>
     </View>}
-    {playing && <Player key={playing.live ? 'live' : playing.measurementId} {...playing} close={back}
+    {playing && <Player renewPlayback={position => start(playing.item, false, position)} key={playing.live ? 'live' : playing.measurementId} {...playing} close={back}
       options={playerOptions} changeOptions={setPlayerOptions}
       channels={channelRows} channelIndex={channelIndex} chooseChannel={changeChannel}
       guideFor={guideFor} requestGuide={requestGuide}
       onDisplayed={() => {
         // Preserve ordering when the viewer is zapping through the history itself.
         if (playing.live && !(live && liveView.selected === 'recent')) {
-          setRecentIds(ids => ids[0] === playing.id ? ids : [playing.id, ...ids.filter(id => id !== playing.id)].slice(0, 8));
+          setRecentChannels(list => list[0]?.id === playing.id ? list : [playing.item, ...list.filter(row => row.id !== playing.id)].slice(0, 8));
         }
       }}
       episodes={playingEpisodes} currentEpisode={playing.id}
@@ -462,6 +470,9 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
       nextEpisode={nextEpisode && (() => start(nextEpisode))}
       previousChannel={channelIndex > 0 ? () => changeChannel(channelIndex - 1) : undefined}
       nextChannel={channelIndex >= 0 && channelIndex < channelRows.length - 1 ? () => changeChannel(channelIndex + 1) : undefined}/>}
+    {resolving && <View pointerEvents="none" style={styles.progress}>
+      <ActivityIndicator size="large" color="#ff3456" accessibilityLabel="Yayın hazırlanıyor"/>
+    </View>}
     {dialog?.type === 'categories' && <ChoiceDialog title="Kategoriler" entries={categoryRows} selected={category}
       status={categoryPending ? 'Kategoriler hazırlanıyor…' : categoryFailure ? 'Bazı kategoriler alınamadı.' : undefined}
       close={closeDialog} choose={chooseCategory} focus={focus}/>}
@@ -479,6 +490,7 @@ export default function Browse({source, logout, recheck, loadAccount, requestFav
 
 const styles = StyleSheet.create({
   app: {flex: 1, backgroundColor: colors.background},
+  progress: {...StyleSheet.absoluteFillObject, alignItems:'center', justifyContent:'center', backgroundColor:'#0005'},
   shell: {flex: 1, flexDirection: 'row'},
   hidden: {display: 'none'},
   main: {flex: 1},

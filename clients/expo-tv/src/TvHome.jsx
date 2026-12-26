@@ -67,7 +67,7 @@ const Row = memo(function Row({title, rows, channel, width, controls, preview, o
         const id = prefix + ':' + itemKey(item);
         const control = controls(id);
         return <TvControl key={id} label={item.title} preferred={control.preferred}
-          onLayout={() => markLibrary('row')} focusStyle={s.focused}
+          onLayout={() => { markLibrary('row'); if (item.kind === 'movie') markLibrary('movies'); }} focusStyle={s.focused}
           onFocus={() => {control.onFocus(); preview(item);}}
           onPress={() => open(item, false, id)} onLongPress={() => more(item, id)}
           style={[s.tile, {width}]}>

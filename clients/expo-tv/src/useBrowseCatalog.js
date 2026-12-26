@@ -1,73 +1,39 @@
 import {useEffect, useMemo, useState} from 'react';
-import {categories, fold, kinds} from './catalog.mjs';
-import {prepareDirectory} from './browseCatalog.mjs';
-import {catalogRequest} from './network';
+import {createCatalog, loadView} from './catalogWork.mjs';
 import {markLibrary} from './timing';
 
-const empty = {};
+const empty = {values:{}};
 
-function createCatalog(source) {
-  const controller = new AbortController();
-  const cache = new Map();
-  const request = (action, params) => catalogRequest(source, action, params, controller.signal);
-  function cached(key, read) {
-    if (!cache.has(key)) {
-      cache.set(key, read().catch(error => {
-        cache.delete(key);
-        throw error;
-      }));
-    }
-    return cache.get(key);
-  }
-
-  const groups = kind => cached('groups:' + kind, async () => categories(source, kind, await request(kinds[kind][1])));
-
-  async function directory(kind) {
-    const [allowed, raw] = await Promise.all([groups(kind), request(kinds[kind][2])]);
-    const rows = await prepareDirectory(source, kind, allowed, raw, controller.signal);
-    return {groups: allowed, rows};
-  }
-
-  async function preview(kind) {
-    const allowed = await groups(kind);
-    const featured = kind === 'movie' ? allowed.filter(group => fold(group.name).includes('vizyon')) : [];
-    for (const group of [...new Set([...featured, ...allowed])]) {
-      if (controller.signal.aborted) return {rows: []};
-      const raw = await request(kinds[kind][2], {category_id: group.id});
-      const rows = await prepareDirectory(source, kind, [group], raw, controller.signal, true);
-      if (rows.length) return {rows};
-    }
-    return {rows: []};
-  }
-
-  function load(key) {
-    return cached('browse:' + key, () => key.startsWith('preview:') ? preview(key.slice(8)) : directory(key));
-  }
-
-  return {controller, request, cached, load};
-}
-
-export default function useBrowseCatalog(source, revision, required) {
+export default function useBrowseCatalog(source, revision, required, {
+  screen, category, query, page, country, channelCategory, grid, favoriteRows,
+}) {
   const catalog = useMemo(() => createCatalog(source), [source, revision]);
   const [snapshot, setSnapshot] = useState(null);
+  const view = useMemo(() => ({screen, category, query, page, country, channelCategory, grid}),
+    [screen, category, query, page, country, channelCategory, grid]);
+  const saved = useMemo(() => {
+    if (screen !== 'favorites') return empty;
+    const values = {};
+    for (const kind of catalog.kinds) {
+      const rows = (favoriteRows || []).filter(item => item.scope === source.sourceVersion && item.kind === kind);
+      values[kind] = {rows, total:rows.length, groups:[]};
+    }
+    return {values};
+  }, [screen, catalog, source, favoriteRows]);
   useEffect(() => () => catalog.controller.abort(), [catalog]);
   useEffect(() => {
     let current = true;
-    function remember(key, result) {
-      if (!current) return;
-      setSnapshot(previous => ({
-        catalog,
-        values: {...(previous?.catalog === catalog ? previous.values : empty), [key]: result},
-      }));
-    }
-    for (const key of required.split(',').filter(Boolean)) {
-      catalog.load(key).then(result => {
-        if (current && result.rows.length) markLibrary('catalog');
-        remember(key, result);
-      }, error => remember(key, {error: error.message}));
-    }
+    loadView(catalog, {...view, required}, patch => {
+      if (Object.values(patch.values).some(value => value.rows?.length)) markLibrary('catalog');
+      setSnapshot(previous => {
+        const base = previous?.catalog === catalog && previous.view === view ? previous : empty;
+        return {...base, catalog, view, ...patch, values:{...base.values, ...patch.values}};
+      });
+    }, () => current);
     return () => { current = false; };
-  }, [catalog, required]);
+  }, [catalog, view, required]);
 
-  return {read: catalog, values: snapshot?.catalog === catalog ? snapshot.values : empty};
+  const state = screen === 'favorites' ? saved :
+    snapshot?.catalog === catalog && snapshot.view === view ? snapshot : empty;
+  return {read:catalog, values:state.values, pageView:state.pageView, total:state.total};
 }
