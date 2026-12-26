@@ -401,6 +401,24 @@ internal class Media3Playback(
     }
   }
 
+  fun seekableDuration(): Long {
+    val source = session ?: return 0L
+    val exo = player ?: return 0L
+    if (source.live || !source.hasFrame || source.recoveryAt != null ||
+      source.expiresAt <= System.currentTimeMillis() || !exo.isCurrentMediaItemSeekable) return 0L
+    return exo.duration.coerceAtLeast(0L)
+  }
+
+  fun seekTo(positionMs: Long): Boolean {
+    val exo = player ?: return false
+    val source = session ?: return false
+    if (positionMs !in 0L until seekableDuration()) return false
+    source.watchFrom = SystemClock.elapsedRealtime()
+    exo.seekTo(positionMs)
+    reportProgress(exo, source)
+    return true
+  }
+
   fun seekBy(seconds: Int) {
     val exo = player ?: return
     if (session?.live != false || !exo.isCurrentMediaItemSeekable) return

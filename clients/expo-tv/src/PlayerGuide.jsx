@@ -1,5 +1,5 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {FlatList, Image, Modal, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
+import {BackHandler, FlatList, Image, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import PlayerTimeline from './PlayerTimeline';
 import {clock} from './programGuide.mjs';
 import {TvControl} from './browseControls';
@@ -73,8 +73,8 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
   const [shown, setShown] = useState(false);
   const [target, setTarget] = useState(channelIndex);
   const playing = channels[channelIndex];
-  const [preview, setPreview] = useState(null);
-  useEffect(() => preview ? requestGuide?.(preview) : undefined, [preview, requestGuide]);
+  const release = useRef(null);
+  useEffect(() => () => release.current?.(), [requestGuide]);
   const visible = width < 740 ? 3 : 4;
   const stride = Math.floor((width - 60) / visible);
   const offset = Math.max(0, Math.min(channels.length - visible, channelIndex - 1));
@@ -82,13 +82,14 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
   // Preview requests are debounced separately. Keep FlatList props stable as
   // focus moves so Pressable can repaint just the old and new focus rings.
   const focus = useCallback(item => {
+    release.current?.();
+    release.current = null;
     if (item.id === playing?.id) {
-      setPreview(null);
       if (shown) setTarget(null);
     } else if (shown) {
-      setPreview(item);
+      release.current = requestGuide?.(item);
     }
-  }, [playing?.id, shown]);
+  }, [playing?.id, shown, requestGuide]);
 
   // Player recreates its actions when guide data arrives. Use the latest
   // committed actions without invalidating every visible card.
@@ -96,6 +97,14 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
   useLayoutEffect(() => {
     actions.current = {close, chooseChannel};
   }, [close, chooseChannel]);
+  // Reuse the video window. Only the guide is focusable while it is open.
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      actions.current.close();
+      return true;
+    });
+    return () => back.remove();
+  }, []);
   const select = useCallback(id => {
     const index = guideSelection(channels, channelIndex, id);
     const {close, chooseChannel} = actions.current;
@@ -112,26 +121,23 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
     </View>;
   }, [stride, guideFor, channelIndex, shown, target, focus, select]);
 
-  return <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent
-    onShow={() => setShown(true)} onRequestClose={close}>
-    <View style={s.overlay}>
-      <Image source={shade} accessible={false} resizeMode="stretch" style={s.shade}/>
-      <View style={s.heading}>
-        <Text accessibilityRole="header" style={s.headingText}>Şimdi yayında</Text>
-        <View style={s.watching}>
-          <View style={s.dot}/>
-          <Text numberOfLines={1} style={s.watchingTitle}>{playing?.title}</Text>
-        </View>
-        <Text style={s.legend}>OK   İzle       Geri   Kapat</Text>
+  return <View style={s.overlay} onLayout={() => setShown(true)}>
+    <Image source={shade} accessible={false} resizeMode="stretch" style={s.shade}/>
+    <View style={s.heading}>
+      <Text accessibilityRole="header" style={s.headingText}>Şimdi yayında</Text>
+      <View style={s.watching}>
+        <View style={s.dot}/>
+        <Text numberOfLines={1} style={s.watchingTitle}>{playing?.title}</Text>
       </View>
-      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={s.guide}>
-        <FlatList style={s.list} data={channels} horizontal keyExtractor={stationKey} showsHorizontalScrollIndicator={false}
-          initialNumToRender={visible + 2} windowSize={3} removeClippedSubviews={false} scrollAnimationEnabled={false}
-          initialScrollIndex={offset || undefined}
-          getItemLayout={getItemLayout} renderItem={renderItem}/>
-      </TVFocusGuideView>
+      <Text style={s.legend}>OK   İzle       Geri   Kapat</Text>
     </View>
-  </Modal>;
+    <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={s.guide}>
+      <FlatList style={s.list} data={channels} horizontal keyExtractor={stationKey} showsHorizontalScrollIndicator={false}
+        initialNumToRender={visible + 2} windowSize={3} removeClippedSubviews={false} scrollAnimationEnabled={false}
+        initialScrollIndex={offset || undefined}
+        getItemLayout={getItemLayout} renderItem={renderItem}/>
+    </TVFocusGuideView>
+  </View>;
 }
 
 const s = StyleSheet.create({
@@ -150,7 +156,7 @@ const s = StyleSheet.create({
   next: {maxWidth: '34%', alignItems: 'flex-end', gap: 4},
   nextLabel: {fontSize: 12, color: '#e1e2e7', letterSpacing: 1, fontWeight: '700'},
   nextTitle: {fontSize: 18, fontWeight: '600', color: 'white'},
-  overlay: {flex: 1, justifyContent: 'flex-end', paddingBottom: 26},
+  overlay: {...StyleSheet.absoluteFill, justifyContent: 'flex-end', paddingBottom: 26},
   shade: {position: 'absolute', width: '100%', height: 336, maxHeight: '100%', bottom: 0},
   dot: {height: 8, width: 8, borderRadius: 4, backgroundColor: accent},
   watching: {flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1},

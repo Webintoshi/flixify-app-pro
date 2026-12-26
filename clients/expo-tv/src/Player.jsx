@@ -1,7 +1,9 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, AppState, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
 import {requireNativeView} from 'expo';
 import {TvControl} from './browseControls';
+import ScenePreview from './ScenePreview';
+import {canPreview, clock} from './scenePreview.mjs';
 import PlayerTimeline from './PlayerTimeline';
 import PlayerPanel from './PlayerPanel';
 import PlayerGuide, {LiveInfo} from './PlayerGuide';
@@ -74,14 +76,6 @@ function Control({icon, label, onPress, onFocus, preferred, disabled, compact, .
   </TvControl>;
 }
 
-function clock(milliseconds) {
-  const seconds = Math.floor(milliseconds / 1_000);
-  const hours = Math.floor(seconds / 3_600);
-  const minutes = String(Math.floor(seconds / 60) % 60).padStart(hours ? 2 : 1, '0');
-  const tail = String(seconds % 60).padStart(2, '0');
-  return hours ? hours + ':' + minutes + ':' + tail : minutes + ':' + tail;
-}
-
 function channelFocus(previous, canGoBack, canGoForward) {
   if ((previous === 'previous' && canGoBack) || (previous === 'next' && canGoForward)) return previous;
   return canGoForward ? 'next' : canGoBack ? 'previous' : 'play';
@@ -99,6 +93,9 @@ export default function Player({
   const channel = live ? channels[channelIndex] : null;
   const canBrowse = !!channel && !!chooseChannel;
   const surface = useRef(null);
+  const preview = useRef(null);
+  const serial = useRef(0);
+  const progressRef = useRef(initialProgress);
   const [request, setRequest] = useState({selection: measurementId, id: measurementId, attempt: 0, initialPositionMs: 0});
   const lastPosition = useRef(0);
   const displayed = useRef(null);
@@ -123,6 +120,7 @@ export default function Player({
   // surface (including the retry key) and prefer the button that changed channel.
   if (request.selection !== measurementId) {
     const target = channelFocus(lastControl.current, previousChannel, nextChannel);
+    progressRef.current = initialProgress;
     setRequest({selection: measurementId, id: measurementId, attempt: request.attempt, initialPositionMs: 0});
     setPaused(false);
     setStatus('opening');
@@ -145,13 +143,20 @@ export default function Player({
   const canHide = status === 'playing' && !paused && !panel;
   const visible = terminal || waiting || buffering || (!immersive && (!canHide || showTools));
 
+  const previewable = canPreview({live, audioOnly, status, progress});
+  const previewOpen = panel === 'preview';
+  const effectivePause = paused || previewOpen;
+
   function scheduleHide() {
     clearTimeout(timer.current);
     if (canHide) timer.current = setTimeout(() => setShowTools(false), 7000);
   }
 
   function reveal() {
-    if (!visible) setFocusTarget(lastControl.current);
+    if (!visible) {
+      setProgress(progressRef.current);
+      setFocusTarget(lastControl.current);
+    }
     setShowTools(true);
     setImmersive(false);
     scheduleHide();
@@ -171,7 +176,10 @@ export default function Player({
     if (panel) return;
     // Android may emit both ACTION_DOWN and ACTION_UP. Switch once on release.
     if (Number(event.eventKeyAction) === 0) return;
-    if (canBrowse && status !== 'expired' && (event.eventType === 'down' || event.eventType === 'longDown')) {
+    if (event.eventType === 'up' && canPreview({live, audioOnly, status, progress: progressRef.current})) {
+      reveal();
+      openPanel('preview');
+    } else if (canBrowse && status !== 'expired' && (event.eventType === 'down' || event.eventType === 'longDown')) {
       reveal();
       openPanel('guide');
     } else if (live && status !== 'expired' && (event.eventType === 'channelUp' || event.eventType === 'channelDown')) {
@@ -230,7 +238,8 @@ export default function Player({
 
   useEffect(() => {
     if (panel === 'guide' && (!canBrowse || status === 'expired')) closePanel();
-  }, [panel, canBrowse, status]);
+    if (panel === 'preview' && (terminal || !progress.seekable)) closePanel();
+  }, [panel, canBrowse, status, terminal, progress.seekable]);
 
   function closePanel() {
     trackOperation.current++;
@@ -240,6 +249,7 @@ export default function Player({
       return;
     }
     setSettingOrigin(null);
+    setProgress(progressRef.current);
     setPanel(null);
     setImmersive(false);
     setFocusTarget(lastControl.current);
@@ -262,6 +272,7 @@ export default function Player({
   function restart() {
     const initialPositionMs = !live && status === 'error' ? lastPosition.current : 0;
     lastPosition.current = initialPositionMs;
+    progressRef.current = initialProgress;
     setRequest({selection: measurementId, id: beginPlayback(kind), attempt: request.attempt + 1, initialPositionMs});
     setShowTools(true);
     setImmersive(false);
@@ -283,19 +294,29 @@ export default function Player({
     // Keep exact progress for a retry, but repaint the clock at most once per second.
     const {positionMs, durationMs, seekable} = value;
     if (seekable && positionMs >= 0 && positionMs < durationMs) lastPosition.current = positionMs;
+    progressRef.current = {positionMs, durationMs, seekable};
+    // Keep exact time for reopening, without redrawing hidden controls.
+    if (!visible || (panel && !previewOpen)) return;
     setProgress(previous => previous.seekable === seekable && previous.durationMs === durationMs &&
       Math.floor(previous.positionMs / 1000) === Math.floor(positionMs / 1000)
       ? previous : {positionMs, durationMs, seekable});
   }
+
+  // A progress tick or a remote focus change never changes native props.
+  // Read the latest committed handlers without resending props to the decoder.
+  const callbacks = useRef(null);
+  useLayoutEffect(() => {
+    callbacks.current = {onDisplayed, reportProgress};
+  });
 
   // A previous decoder may still have queued events when the next channel opens.
   const current = handle => ({nativeEvent}) => {
     if (nativeEvent.measurementId === request.id) handle(nativeEvent);
   };
 
-  return <View style={styles.screen}>
+  const video = useMemo(() => (
     <SurfaceBoundary key={request.attempt} onFailure={() => setStatus('error')}>
-      <PlayerSurface ref={surface} source={uri} paused={paused} expiresAt={expiresAt} audioOnly={audioOnly} style={styles.surface}
+      <PlayerSurface ref={surface} source={uri} paused={effectivePause} expiresAt={expiresAt} audioOnly={audioOnly} style={styles.surface}
         measurementId={request.id} initialPositionMs={request.initialPositionMs}
         volume={options.volume} speed={options.speed} fillScreen={options.fillScreen}
         onPlaybackState={current(event => setStatus(event.state))}
@@ -304,11 +325,17 @@ export default function Player({
           if (displayed.current === request.id) return;
           displayed.current = request.id;
           firstFrame(request.id);
-          onDisplayed?.();
+          callbacks.current?.onDisplayed?.();
         })}
         onStartup={current(event => startupStages(request.id, event))}
-        onRecovered={current(event => recovered(request.id, event.elapsedMs))} onProgress={current(reportProgress)}/>
+        onPreview={current(event => preview.current?.receive(event))}
+        onRecovered={current(event => recovered(request.id, event.elapsedMs))}
+        onProgress={current(event => callbacks.current?.reportProgress(event))}/>
     </SurfaceBoundary>
+  ), [request, uri, effectivePause, expiresAt, audioOnly, options.volume, options.speed, options.fillScreen]);
+
+  return <View style={styles.screen}>
+    {video}
     {!visible && !panel && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
       hasTVPreferredFocus focusable style={StyleSheet.absoluteFill} onPress={reveal}/>}
     {visible && !panel && <>
@@ -342,7 +369,7 @@ export default function Player({
             ? button('guide', 'guide', 'Mini rehber', () => openPanel('guide'), !canBrowse || status === 'expired')
             : button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
           <Text numberOfLines={1} style={styles.controlLabel}>
-            {!hasButtonText && focusCaption}
+            {previewable && (!label || label === 'play') && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
           </Text>
           {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
@@ -360,7 +387,13 @@ export default function Player({
     {panel === 'guide' && canBrowse && status !== 'expired' && <PlayerGuide
       channels={channels} channelIndex={channelIndex} chooseChannel={chooseChannel}
       guideFor={guideFor} requestGuide={requestGuide} close={closePanel}/>}
-    {panel && panel !== 'guide' && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
+    {previewOpen && !terminal && <ScenePreview ref={preview} surface={surface} serial={serial}
+      measurementId={request.id} initial={progress.positionMs} duration={progress.durationMs}
+      close={closePanel} onSeek={positionMs => {
+        lastPosition.current = positionMs;
+        progressRef.current = {...progressRef.current, positionMs};
+      }}/>}
+    {panel && panel !== 'guide' && !previewOpen && <PlayerPanel key={panel} mode={panel} close={closePanel} options={options} changeOptions={changeOptions}
       openPanel={openPanel} settingOrigin={settingOrigin} tracksDisabled={terminal || waiting}
       tracks={tracks} selectTrack={selectTrack} tracksLoading={tracksLoading} trackError={trackError}
       episodes={episodes} currentEpisode={currentEpisode} live={live}

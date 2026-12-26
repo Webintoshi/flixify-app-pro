@@ -401,6 +401,21 @@ class VlcPlayback(
     }
   }
 
+  fun seekableDuration(): Long {
+    val request = source ?: return 0L
+    val player = active?.player ?: return 0L
+    if (request.live || request.audioOnly || !request.isCurrent() || !hasOutput || !player.isSeekable) return 0L
+    return player.length.coerceAtLeast(0L)
+  }
+
+  fun seekTo(positionMs: Long): Boolean {
+    val player = active?.player ?: return false
+    if (positionMs !in 0L until seekableDuration()) return false
+    lastProgressAt = SystemClock.elapsedRealtime()
+    player.setTime(positionMs)
+    return true
+  }
+
   fun seekBy(seconds: Int) {
     val player = active?.player ?: return
     if (source?.live == true || !player.isSeekable) return

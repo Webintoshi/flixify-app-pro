@@ -1,4 +1,5 @@
-import React, {memo, useEffect, useMemo, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
+import useChannelPreview from './useChannelPreview';
 import {FlatList, Image, ScrollView, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import {Action, TvControl} from './browseControls';
 import {channelLabel, countryLabel, itemKey} from './browseCatalog.mjs';
@@ -6,10 +7,10 @@ import {clock} from './programGuide.mjs';
 import {markLibrary} from './timing';
 
 const LiveLogo = memo(function LiveLogo({channel}) {
-  const [broken, setBroken] = useState(false);
-  return channel.art && !broken
+  const [broken, setBroken] = useState(null);
+  return channel.art && channel.art !== broken
     ? <Image accessible={false} style={styles.logo} source={{uri: channel.art}} resizeMode="contain" resizeMethod="resize"
-        fadeDuration={0} onLoad={() => markLibrary('art')} onError={() => setBroken(true)}/>
+        fadeDuration={0} onLoad={() => markLibrary('art')} onError={() => setBroken(channel.art)}/>
     : <Text style={styles.initial} numberOfLines={2}>{channel.title}</Text>;
 });
 
@@ -21,7 +22,7 @@ const Backdrop = memo(function Backdrop({channel, picture}) {
       resizeMethod="resize" onError={() => setBroken(picture)} style={styles.backdrop}/>
     : <View style={styles.station}>
       <View style={styles.orbit}/><View style={[styles.orbit, styles.inner]}/>
-      <View style={styles.largeLogo}><LiveLogo key={channel.id} channel={channel}/></View>
+      <View style={styles.largeLogo}><LiveLogo channel={channel}/></View>
     </View>}
     <Image accessible={false} source={require('../assets/browse/live-gradient.png')} style={styles.fade} resizeMode="stretch" fadeDuration={0}/>
   </View>;
@@ -70,13 +71,22 @@ const ChannelStrip = memo(function ChannelStrip({channels, list, tileWidth, comp
       renderItem={({item, index}) => {
         const key = 'live:' + itemKey(item);
         const control = controls(key);
-        return <TvControl label={item.title} style={focused => [styles.card, {width:tileWidth,height: compact ? 59 : 75},focused && styles.active]}
-          preferred={control.preferred} focusStyle={styles.focus} onFocus={() => { point({index, id: item.id}); control.onFocus(); }}
+        return <TvControl label={item.title} style={[styles.card, {width: tileWidth, height: compact ? 59 : 75}]}
+          preferred={control.preferred} focusStyle={styles.focus} onFocus={() => { point(item, index); control.onFocus(); }}
           onPress={() => open(item, false, key)} onLongPress={() => more(item,key)}>
           <LiveLogo channel={item}/>
         </TvControl>;
       }}/>
   </View>;
+});
+
+const Categories = memo(function Categories({pills, selected, controls, changeCategory}) {
+  return <TVFocusGuideView autoFocus>
+    <ScrollView horizontal scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categories}>
+      {pills.map(pill => <Action key={pill.id} title={pill.title} count={pill.count} variant="pill"
+        selected={pill.id === selected} {...controls('live-pill:' + pill.id)} onPress={() => changeCategory(pill.id)}/>)}
+    </ScrollView>
+  </TVFocusGuideView>;
 });
 
 export default function TvLive({channels, selected, pills, changeCategory, controls, open, more,
@@ -95,19 +105,28 @@ export default function TvLive({channels, selected, pills, changeCategory, contr
     point({index: restoredIndex, id: channels[restoredIndex].id});
     list.current?.scrollToIndex({index: restoredIndex, animated: false, viewPosition: 0.35});
   }, [channels, restoredIndex]);
-  useEffect(() => requestGuide?.(channel), [channel, requestGuide]);
+  const choose = useCallback((item, index) => {
+    point(previous => previous.index === index && previous.id === item.id ? previous : {index, id: item.id});
+  }, []);
+  const {preview, flush} = useChannelPreview(channel, requestGuide, choose);
+  // When UP takes focus off the strip, commit the pending channel before
+  // Watch, Favorite, Search or All channels can be activated.
+  function action(key) {
+    const control = controls(key);
+    return {...control, onFocus: () => { flush(); control.onFocus(); }};
+  }
   const guide = guideFor(channel);
   const filters = pills.find(item => item.id === selected);
   return <View style={styles.screen}>
     <Program channel={channel} guide={guide} compact={compact} favorite={favorite(channel)} toggle={toggleFavorite}
-      canFavorite={canFavorite(channel)} controls={controls} open={open}/>
+      canFavorite={canFavorite(channel)} controls={action} open={open}/>
     <View style={styles.header}>
       <View style={styles.heading}>
         <Image source={require('../assets/flixify_logo.png')} style={styles.brand} accessible={false} resizeMode="contain"/>
         <Text style={styles.headerText}>Canlı TV</Text>
       </View>
-      <Action title="Tüm kanallar" icon="live" {...controls('live:grid')} onPress={() => all(channel)} style={styles.tool}/>
-      <Action label="Bu kategoride kanal ara" icon="search" {...controls('search')} onPress={() => search(channel)} style={styles.tool}/>
+      <Action title="Tüm kanallar" icon="live" {...action('live:grid')} onPress={() => all(channel)} style={styles.tool}/>
+      <Action label="Bu kategoride kanal ara" icon="search" {...action('search')} onPress={() => search(channel)} style={styles.tool}/>
       <Action label="Ülkeler" icon="globe" {...controls('countries')} onPress={countries} style={styles.tool}/>
       <Action label="İçerikleri yenile" icon="refresh" {...controls('refresh')} onPress={refresh} style={styles.tool}/>
     </View>
@@ -117,13 +136,8 @@ export default function TvLive({channels, selected, pills, changeCategory, contr
         <Text numberOfLines={1} style={styles.detail}>{channels.length} kanal</Text>
       </View>
       <ChannelStrip channels={channels} list={list} tileWidth={tileWidth} compact={compact} restore={restore}
-        controls={controls} point={point} open={open} more={more}/>
-      <TVFocusGuideView autoFocus>
-        <ScrollView horizontal scrollAnimationEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categories}>
-          {pills.map(pill => <Action key={pill.id} title={pill.title} count={pill.count} variant="pill"
-            selected={pill.id === selected} {...controls('live-pill:' + pill.id)} onPress={() => changeCategory(pill.id)}/>)}
-        </ScrollView>
-      </TVFocusGuideView>
+        controls={controls} point={preview} open={open} more={more}/>
+      <Categories pills={pills} selected={selected} controls={controls} changeCategory={changeCategory}/>
     </View>
   </View>;
 }
@@ -165,9 +179,9 @@ const styles = StyleSheet.create({
   rowTitle: {fontSize:22,fontWeight:'700',letterSpacing:-.45,color:'#fbfbff'},
   detail: {color:'#b9bac7',fontSize:13},
   cards: {paddingHorizontal:27,gap:10,alignItems:'center'},
-  card: {justifyContent:'center',alignItems:'center',backgroundColor:'#f7f7fb',padding:12,borderRadius:9},
-  active: {transform:[{scale:1.04}],backgroundColor:'#fff'},
-  focus: {borderWidth:3,borderColor:'#fd2349'},
+  // Keep the same border inset on both cards during a D-pad move. Only paint and scale change.
+  card: {justifyContent:'center',alignItems:'center',backgroundColor:'#f7f7fb',padding:11,borderRadius:9,borderWidth:3},
+  focus: {transform:[{scale:1.04}],backgroundColor:'#fff',borderColor:'#fd2349'},
   initial: {fontSize:15,fontWeight:'800',color:'#272933',textAlign:'center'},
   logo: {width:'100%',height:'100%'},
   categories: {paddingHorizontal:27,paddingTop:11,gap:8},

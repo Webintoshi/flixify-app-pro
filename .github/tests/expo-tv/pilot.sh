@@ -424,6 +424,42 @@ pause_with_remote() {
   return 1
 }
 
+# Test a loaded image, not the cursor or loading indicator. The label changes
+# only after Android has decoded the selected image and fired Image.onLoad.
+preview_label() {
+  printf 'Sahne önizlemesi %d:%02d' "$(($1 / 60))" "$(($1 % 60))"
+}
+
+preview_test() {
+  local origin target
+  origin=$(timeline_seconds)
+  record "Paused at $origin seconds"
+  target=$((origin + 10))
+  press UP
+  sleep 0.6
+  press RIGHT
+  wait_for "$(preview_label "$target")" focused
+  photo 28-Film-Sahne
+  press RIGHT
+  wait_for "$(preview_label "$((target+10))")" focused
+  photo 29-Film-Ileri
+  back
+  see 'Oynat' focused
+  wait_position "$origin"
+  record "Back preserved position $origin"
+  press UP
+  sleep 0.6
+  press RIGHT
+  press RIGHT
+  press LEFT
+  wait_for "$(preview_label "$target")" focused
+  press CENTER
+  see 'Oynat' focused
+  wait_position "$target"
+  photo 30-Film-Secildi
+  record "OK committed position $target"
+}
+
 film() {
   local before action
   rail 'Filmler'
@@ -435,6 +471,7 @@ film() {
   photo 14-Film-Oynatici
   pause_with_remote
   photo 15-Film-Duraklatildi
+  preview_test
   # Use the D-pad to traverse a paused timeline, then restore focus on Back.
   press RIGHT
   see '10 saniye geri sar' focused
@@ -472,6 +509,16 @@ episode() {
   sleep 1
   photo 18-Dizi-Oynatici
   pause_with_remote
+  local origin
+  origin=$(timeline_seconds)
+  press UP
+  sleep 0.6
+  press RIGHT
+  wait_for "$(preview_label "$((origin+10))")" focused
+  photo 31-Bolum-Sahne
+  press DOWN
+  see 'Oynat' focused
+  wait_position "$origin"
   tap_here 'Sezonlar ve bölümler'
   see '1. Sezon · İkinci Bölüm' clickable
   photo 19-Dizi-Bolumler

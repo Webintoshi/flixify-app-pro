@@ -1,4 +1,5 @@
-import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useMemo, useState} from 'react';
+import useChannelPreview from './useChannelPreview';
 import {Image, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {Icon, TvControl} from './browseControls';
 import {channelLabel, countryLabel, groupLabel, itemKey, mediaLabel} from './browseCatalog.mjs';
@@ -18,6 +19,15 @@ function HomeButton({title, icon, label, primary, picked, ...props}) {
     </>}
   </TvControl>;
 }
+
+const Header = memo(function Header({controls, search, openCategories, refresh}) {
+  return <View style={s.header}>
+    <Image accessibilityLabel="Flixify Pro" source={logo} resizeMode="contain" style={s.logo}/>
+    <HomeButton label="Katalogda ara" icon="search" {...controls('search')} onPress={search}/>
+    <HomeButton title="Kategoriler" icon="categories" {...controls('categories')} onPress={openCategories}/>
+    <HomeButton label="İçerikleri yenile" icon="refresh" {...controls('refresh')} onPress={refresh}/>
+  </View>;
+});
 
 function Artwork({item, channel}) {
   const [failed, setFailed] = useState(null);
@@ -77,42 +87,27 @@ export default function TvHome({
   const {width, height} = useWindowDimensions();
   const compact = height < 480;
   const [chosen, setChosen] = useState('');
-  const pendingArt = useRef(null);
-  const nextHero = useRef('');
   // Key-based selection keeps removed items out of the hero after a catalog refresh.
-  const hero = [featured, homeChannels, movieShelf.rows, seriesShelf.rows, recentChannels]
-    .flat().find(item => itemKey(item) === chosen) || featured[0] || homeChannels[0];
+  const hero = useMemo(() => [featured, homeChannels, movieShelf.rows, seriesShelf.rows, recentChannels]
+    .flat().find(item => itemKey(item) === chosen) || featured[0] || homeChannels[0],
+  [chosen, featured, homeChannels, movieShelf.rows, seriesShelf.rows, recentChannels]);
   const current = hero ? featured.findIndex(item => itemKey(item) === itemKey(hero)) : -1;
   const live = hero?.kind === 'live';
   const liked = hero && favorite(hero);
   const program = live ? guideFor?.(hero) : undefined;
-  useEffect(() => {
-    if (live) return requestGuide?.(hero);
-  }, [live, hero, requestGuide]);
-  useEffect(() => () => clearTimeout(pendingArt.current), []);
-  const preview = useCallback(item => {
-    clearTimeout(pendingArt.current);
-    nextHero.current = itemKey(item);
-    pendingArt.current = setTimeout(() => {
-      setChosen(nextHero.current);
-      nextHero.current = '';
-    }, 150);
-  }, []);
+  const choose = useCallback(item => setChosen(itemKey(item)), []);
+  const {preview, flush, cancel} = useChannelPreview(hero, requestGuide, choose);
+
   // A quick UP + OK must always address the card the viewer just left.
   function action(id) {
     const control = controls('spotlight:' + id);
     return {...control, onFocus: () => {
-      if (nextHero.current) {
-        clearTimeout(pendingArt.current);
-        setChosen(nextHero.current);
-        nextHero.current = '';
-      }
+      flush();
       control.onFocus();
     }};
   }
   function select(delta) {
-    clearTimeout(pendingArt.current);
-    nextHero.current = '';
+    cancel();
     const index = current < 0 ? (delta > 0 ? 0 : featured.length - 1) : (current + delta + featured.length) % featured.length;
     setChosen(itemKey(featured[index]));
   }
@@ -130,12 +125,7 @@ export default function TvHome({
     scrollAnimationEnabled={false} removeClippedSubviews={false}>
     <View style={[s.hero, {height: Math.max(compact ? 193 : 238, Math.round(height * .44))}]}>
       {hero && <Scene item={hero} art={program?.art}/>}
-      <View style={s.header}>
-        <Image accessibilityLabel="Flixify Pro" source={logo} resizeMode="contain" style={s.logo}/>
-        <HomeButton label="Katalogda ara" icon="search" {...controls('search')} onPress={search}/>
-        <HomeButton title="Kategoriler" icon="categories" {...controls('categories')} onPress={openCategories}/>
-        <HomeButton label="İçerikleri yenile" icon="refresh" {...controls('refresh')} onPress={refresh}/>
-      </View>
+      <Header controls={controls} search={search} openCategories={openCategories} refresh={refresh}/>
       {hero && <>
         <View style={s.copy}>
           <View style={s.eyebrow}>

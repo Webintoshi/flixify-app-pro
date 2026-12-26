@@ -25,6 +25,8 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
   val onStartup by EventDispatcher<Map<String, Any>>()
   val onRecovered by EventDispatcher<Map<String, Any>>()
   val onProgress by EventDispatcher<Map<String, Any>>()
+  val onPreview by EventDispatcher<Map<String, Any>>()
+  private var previews: ScenePreview? = null
   private val container = FrameLayout(context)
   private val vlcSurface = VLCVideoLayout(context).apply { visibility = View.GONE }
   private val media3Surface = PlayerView(context).apply {
@@ -35,7 +37,10 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
   private val events = object : VlcPlayback.Listener {
     override fun onState(state: String) {
       val visibleState = if (recoveringSince != null && state == "opening") "reconnecting" else state
-      if (visibleState == "error" || visibleState == "expired" || visibleState == "ended") recoveringSince = null
+      if (visibleState == "error" || visibleState == "expired" || visibleState == "ended") {
+        recoveringSince = null
+        clearPreviews()
+      }
       keepScreenOn = visibleState in setOf("opening", "playing", "reconnecting", "buffering")
       onPlaybackState(mapOf("state" to visibleState, "measurementId" to activeMeasurement))
     }
@@ -154,6 +159,7 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
   private fun startVlcFallback(stalledAt: Long?) {
     val uri = attachedUri ?: return
     if (!media3Active || disposed || !isAttachedToWindow) return
+    clearPreviews()
     media3Active = false
     recoveringSince = stalledAt
     showActiveSurface()
@@ -183,6 +189,53 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
     if (media3Active) media3.seekBy(seconds) else vlc.seekBy(seconds)
   }
 
+  private fun seekableDuration(id: Double): Long {
+    val uri = attachedUri ?: return 0L
+    if (disposed || !isAttachedToWindow || audioOnly || id != activeMeasurement || id != measurementId ||
+        streamUri != uri.toString() || expiresAt <= System.currentTimeMillis() ||
+        uri.pathSegments.first() == "live") return 0L
+    return if (media3Active) media3.seekableDuration() else vlc.seekableDuration()
+  }
+
+  fun requestPreview(positionMs: Double, id: Double, requestId: Double) {
+    if (id != activeMeasurement || !positionMs.isFinite() || !requestId.isFinite()) return
+    cancelPreview()
+    val uri = attachedUri ?: return
+    val duration = seekableDuration(id)
+    if (duration <= 0L) return
+    val target = positionMs.toLong().coerceIn(0L, duration - 1L)
+    fun send(image: String) {
+      if (attachedUri == uri && seekableDuration(id) > 0L) {
+        onPreview(mapOf("measurementId" to id, "requestId" to requestId,
+          "positionMs" to target, "image" to image))
+      }
+    }
+    if (uri.lastPathSegment?.endsWith(".m3u8", ignoreCase = true) == true) {
+      send("")
+      return
+    }
+    val session = previews ?: ScenePreview(uri).also { previews = it }
+    session.request(target, expiresAt, ::send)
+  }
+
+  fun cancelPreview() {
+    previews?.cancel()
+  }
+
+  private fun clearPreviews() {
+    cancelPreview()
+    previews = null
+  }
+
+  fun seekTo(positionMs: Double, id: Double): Boolean {
+    if (!positionMs.isFinite()) return false
+    val duration = seekableDuration(id)
+    if (duration <= 0L) return false
+    cancelPreview()
+    val target = positionMs.toLong().coerceIn(0L, duration - 1L)
+    return if (media3Active) media3.seekTo(target) else vlc.seekTo(target)
+  }
+
   fun tracks() = if (media3Active) media3.tracks() else vlc.tracks()
 
   fun selectTrack(type: String, id: Int) =
@@ -194,6 +247,7 @@ class FlixifyVlcView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 
   private fun stop() {
+    clearPreviews()
     ticket++
     attachedUri = null
     recoveringSince = null
