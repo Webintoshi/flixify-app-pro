@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {FlatList, Image, Modal, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
 import {TvControl} from './browseControls';
 import {channelLabel, countryLabel} from './browseCatalog.mjs';
@@ -6,14 +6,16 @@ import {guideSelection, slotTime} from './playerGuide.mjs';
 
 const shade = require('../assets/player/shade.png');
 const accent = '#fa2547';
+const stationKey = item => item.id;
 
-function StationLogo({item}) {
+const StationLogo = memo(function StationLogo({item}) {
   const [failed, setFailed] = useState(null);
   if (!item?.art || failed === item.art) return null;
   return <View style={s.logo}>
-    <Image accessible={false} style={s.logoArt} resizeMode="contain" source={{uri: item.art}} onError={() => setFailed(item.art)}/>
+    <Image accessible={false} style={s.logoArt} resizeMode="contain" resizeMethod="resize"
+      fadeDuration={0} source={{uri: item.art}} onError={() => setFailed(item.art)}/>
   </View>;
-}
+});
 
 export function LiveInfo({channel, title, guide, canBrowse, paused}) {
   const time = slotTime(guide);
@@ -42,10 +44,9 @@ export function LiveInfo({channel, title, guide, canBrowse, paused}) {
   </>;
 }
 
-function GuideCard({item, slot, current, preferred, focus, select}) {
-  const time = slotTime(slot);
+const GuideCard = memo(function GuideCard({item, program, range, progress, current, preferred, focus, select}) {
   return <TvControl label={'Kanal ' + item.title} selected={current} preferred={preferred}
-    accessibilityHint={slot?.now || channelLabel(item)}
+    accessibilityHint={program}
     onFocus={() => focus(item)} onPress={() => select(item.id)} focusStyle={s.focus}
     style={focused => [s.card, focused && s.bright]}>
     {focused => <>
@@ -54,12 +55,12 @@ function GuideCard({item, slot, current, preferred, focus, select}) {
         <Text numberOfLines={1} style={[s.name, focused && s.dark]}>{item.title}</Text>
         {current && <View style={s.dot}/>}
       </View>
-      <Text numberOfLines={1} style={[s.program, focused && s.dark]}>{slot?.now || channelLabel(item)}</Text>
-      <Text numberOfLines={1} style={[s.meta, focused && s.dim]}>{time?.range || countryLabel(item.country)}</Text>
-      {time && <View style={s.cardTrack}><View style={[s.fill, {width: time.width}]}/></View>}
+      <Text numberOfLines={1} style={[s.program, focused && s.dark]}>{program}</Text>
+      <Text numberOfLines={1} style={[s.meta, focused && s.dim]}>{range || countryLabel(item.country)}</Text>
+      {range && <View style={s.cardTrack}><View style={[s.fill, {width: progress}]}/></View>}
     </>}
   </TvControl>;
-}
+});
 
 export default function PlayerGuide({channels, channelIndex, chooseChannel, guideFor, requestGuide, close}) {
   const {width} = useWindowDimensions();
@@ -72,19 +73,38 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
   const stride = Math.floor((width - 60) / visible);
   const offset = Math.max(0, Math.min(channels.length - visible, channelIndex - 1));
 
-  function focus(item) {
+  // Preview requests are debounced separately. Keep FlatList props stable as
+  // focus moves so Pressable can repaint just the old and new focus rings.
+  const focus = useCallback(item => {
     if (item.id === playing?.id) {
       setPreview(null);
       if (shown) setTarget(null);
     } else if (shown) {
       setPreview(item);
     }
-  }
-  function select(id) {
+  }, [playing?.id, shown]);
+
+  // Player recreates its actions when guide data arrives. Use the latest
+  // committed actions without invalidating every visible card.
+  const actions = useRef({close, chooseChannel});
+  useLayoutEffect(() => {
+    actions.current = {close, chooseChannel};
+  }, [close, chooseChannel]);
+  const select = useCallback(id => {
     const index = guideSelection(channels, channelIndex, id);
+    const {close, chooseChannel} = actions.current;
     close();
     if (index !== null) chooseChannel(index);
-  }
+  }, [channels, channelIndex]);
+  const getItemLayout = useCallback((_, index) => ({length: stride, offset: index * stride, index}), [stride]);
+  const renderItem = useCallback(({item, index}) => {
+    const slot = guideFor?.(item);
+    const time = slot && slotTime(slot);
+    return <View style={{width: stride, paddingHorizontal: 6}}>
+      <GuideCard item={item} program={slot?.now || channelLabel(item)} range={time?.range} progress={time?.width}
+        current={index === channelIndex} preferred={shown && index === target} focus={focus} select={select}/>
+    </View>;
+  }, [stride, guideFor, channelIndex, shown, target, focus, select]);
 
   return <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent
     onShow={() => setShown(true)} onRequestClose={close}>
@@ -99,14 +119,10 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
         <Text style={s.legend}>OK   İzle       Geri   Kapat</Text>
       </View>
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={s.guide}>
-        <FlatList style={s.list} data={channels} horizontal keyExtractor={item => item.id} showsHorizontalScrollIndicator={false}
+        <FlatList style={s.list} data={channels} horizontal keyExtractor={stationKey} showsHorizontalScrollIndicator={false}
           initialNumToRender={visible + 2} windowSize={3} removeClippedSubviews={false} scrollAnimationEnabled={false}
           initialScrollIndex={offset || undefined}
-          getItemLayout={(_, index) => ({length: stride, offset: index * stride, index})}
-          renderItem={({item, index}) => <View style={{width: stride, paddingHorizontal: 6}}>
-            <GuideCard item={item} slot={guideFor?.(item)} current={index === channelIndex}
-              preferred={shown && index === target} focus={focus} select={select}/>
-          </View>}/>
+          getItemLayout={getItemLayout} renderItem={renderItem}/>
       </TVFocusGuideView>
     </View>
   </Modal>;

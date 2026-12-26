@@ -8,8 +8,7 @@ import {clock} from './programGuide.mjs';
 const ink = '#090a0e';
 const red = '#fa2547';
 const logo = require('../assets/flixify_logo.png');
-const horizontalShade = require('../assets/browse/spotlight-shade.png');
-const verticalShade = require('../assets/player/shade.png');
+const homeShade = require('../assets/browse/home-gradient.png');
 function HomeButton({title, icon, label, primary, picked, ...props}) {
   return <TvControl label={label || title} {...props} style={[s.button, !!title && s.labeled, primary && s.primary]}
     focusStyle={s.buttonFocus}>
@@ -23,30 +22,28 @@ function HomeButton({title, icon, label, primary, picked, ...props}) {
 function Artwork({item, channel}) {
   const [failed, setFailed] = useState(null);
   return item.art && item.art !== failed
-    ? <Image accessible={false} source={{uri: item.art}} resizeMode={channel ? 'contain' : 'cover'}
+    ? <Image accessible={false} source={{uri: item.art}} resizeMethod="resize" resizeMode={channel ? 'contain' : 'cover'}
         style={channel ? s.channelImage : StyleSheet.absoluteFill} fadeDuration={0}
         onError={() => setFailed(item.art)} onLoad={() => markLibrary('art')}/>
     : <Text numberOfLines={3} style={[s.artText, channel && s.dark]}>{item.title}</Text>;
 }
 
-function Scene({item, program}) {
+const Scene = memo(function Scene({item, art}) {
   const [failed, setFailed] = useState(null);
-  const uri = program?.art || item.backdrop;
+  const uri = art || item.backdrop;
   const live = item.kind === 'live';
   return <View pointerEvents="none" style={s.scene}>
     {uri && uri !== failed
       ? <Image style={s.backdrop} source={{uri}} accessible={false} resizeMode="cover"
-          resizeMethod="resize" onError={() => setFailed(uri)} fadeDuration={125}/>
+          resizeMethod="resize" onError={() => setFailed(uri)} fadeDuration={0}/>
       : <View style={s.studio}>
           <View style={s.orbit}/>
           <View style={[s.orbit, s.innerOrbit]}/>
           <View style={live ? s.station : s.poster}><Artwork item={item} channel={live}/></View>
         </View>}
-    <Image accessible={false} source={horizontalShade} style={[s.sideFade, s.fade]} resizeMode="stretch"/>
-    <Image accessible={false} source={verticalShade} style={[s.bottomFade, s.fade]} resizeMode="stretch"/>
-    <Image accessible={false} source={verticalShade} style={[s.bottomFade, s.fade, s.edge]} resizeMode="stretch"/>
+    <Image accessible={false} source={homeShade} style={s.fade} resizeMode="stretch" fadeDuration={0}/>
   </View>;
-}
+});
 
 const Row = memo(function Row({title, rows, channel, width, controls, preview, open, more, prefix}) {
   if (!rows.length) return null;
@@ -132,7 +129,7 @@ export default function TvHome({
   return <ScrollView style={s.page} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}
     scrollAnimationEnabled={false} removeClippedSubviews={false}>
     <View style={[s.hero, {height: Math.max(compact ? 193 : 238, Math.round(height * .44))}]}>
-      {hero && <Scene item={hero} program={program}/>}
+      {hero && <Scene item={hero} art={program?.art}/>}
       <View style={s.header}>
         <Image accessibilityLabel="Flixify Pro" source={logo} resizeMode="contain" style={s.logo}/>
         <HomeButton label="Katalogda ara" icon="search" {...controls('search')} onPress={search}/>
@@ -190,10 +187,7 @@ const s = StyleSheet.create({
   innerOrbit: {width: '85%', backgroundColor: '#541a2c'},
   station: {width: '37%', aspectRatio: 1.7, transform: [{rotate: '-5deg'}], borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center'},
   poster: {height: '80%', aspectRatio: 2 / 3, transform: [{rotate: '5deg'}], borderRadius: 8, backgroundColor: ink, overflow: 'hidden', justifyContent: 'center'},
-  fade: {tintColor: ink},
-  sideFade: {position: 'absolute', left: 0, top: 0, width: '100%', height: '100%'},
-  bottomFade: {width: '100%', position: 'absolute', bottom: 0, left: 0, right: 0, height: '48%'},
-  edge: {height: '20%'},
+  fade: {position: 'absolute', left: 0, top: 0, width: '100%', height: '100%'},
   header: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 12},
   logo: {width: 120, height: 31, marginLeft: -5, marginRight: 'auto'},
   button: {height: 36, minWidth: 36, backgroundColor: 'rgba(32,33,40,0.87)', justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 7, borderRadius: 9},

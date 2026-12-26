@@ -12,13 +12,15 @@ jobs:
   screens:
     name: Google TV 1080p playback, recovery and focus
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 35
     env:
+      TV_FRAMES: ${{ contains(github.event.head_commit.message, '[tv-frames]') }}
       TV_SCREENSHOTS: ${{ contains(github.event.head_commit.message, '[tv-screens]') }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -39,6 +41,9 @@ jobs:
             python3 ../../.github/tests/expo-tv/recovery-probes.py
           else
             python3 ../../.github/tests/expo-tv/recovery-probes.py --first-frame-only
+          fi
+          if [ "$TV_FRAMES" = "true" ]; then
+            python3 ../../.github/tests/expo-tv/frame-probes.py HEAD^
           fi
           npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP"
           npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
@@ -70,6 +75,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flixify-ui-media"
           cd "$RUNNER_TEMP/flixify-ui-media"
           ln -s . fixture
+          echo '{"variant":"current"}' > tv-variant.json
           curl -fLsS --retry 3 --max-time 45 https://media.w3.org/2010/05/bunny/trailer.mp4 -o bunny.mp4
           "$ffmpeg_bin" -v error -stream_loop -1 -ss 9 -i bunny.mp4 -t 75 -an -profile:v baseline -vf scale=854:480,setsar=1 -c:v libx264 -g 24 -pix_fmt yuv420p -movflags +faststart clip.mp4
           "$ffmpeg_bin" -v error -i clip.mp4 -t 2.5 -c:v copy -map 0:v -f data - | wc -c > partial-bytes

@@ -470,5 +470,9 @@ stage repeat_recovery
 adb shell dumpsys gfxinfo "$package" >"$evidence/gfxinfo.txt"
 adb shell dumpsys gfxinfo "$package" framestats >"$evidence/framestats.txt"
 adb shell dumpsys meminfo "$package" >"$evidence/meminfo.txt"
+if [[ ${TV_FRAMES:-false} == true ]]; then
+  source .github/tests/expo-tv/frame-routes.sh
+  stage frame_comparison
+fi
 record "Failed scenarios: $failures"
 test "$failures" = 0

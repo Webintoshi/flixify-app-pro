@@ -1,0 +1,26 @@
+// Static UI gradients for the TV backdrop. Bake horizontal and lower fades
+// into a single draw, at the same low resolution for every TV density.
+// Regenerate with node scripts/tv-shades.cjs after npm ci.
+const {writeFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {PNG} = require('pngjs');
+
+const width = 256, height = 128;
+const side = [255,253,251,249,246,238,226,214,196,166,133,100,69,58,47,36,26];
+const floor = [0,17,34,49,66,78,93,107,121,133,147,159,167,176,185,194,203];
+function transmission(stops, t) {
+  const position = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const i = Math.min(Math.floor(position), stops.length - 2);
+  return 1 - (stops[i] + (stops[i + 1] - stops[i]) * (position - i)) / 255;
+}
+for (const [name, spans] of [['home', [.48, .2]], ['live', [.63]]]) {
+  const image = new PNG({width, height});
+  for (let y = 0; y < height; y++) {
+    const bottom = spans.reduce((v, span) => v * transmission(floor, 1 - (1 - y / (height - 1)) / span), 1);
+    for (let x = 0; x < width; x++) {
+      const alpha = 255 * (1 - bottom * transmission(side, x / (width - 1)));
+      image.data.set([9, 10, 14, Math.round(alpha)], (y * width + x) * 4);
+    }
+  }
+  writeFileSync(join(__dirname, '../assets/browse', name + '-gradient.png'), PNG.sync.write(image));
+}

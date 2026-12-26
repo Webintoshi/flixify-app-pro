@@ -8,27 +8,29 @@ import {markLibrary} from './timing';
 const LiveLogo = memo(function LiveLogo({channel}) {
   const [broken, setBroken] = useState(false);
   return channel.art && !broken
-    ? <Image accessible={false} style={styles.logo} source={{uri: channel.art}} resizeMode="contain"
+    ? <Image accessible={false} style={styles.logo} source={{uri: channel.art}} resizeMode="contain" resizeMethod="resize"
         fadeDuration={0} onLoad={() => markLibrary('art')} onError={() => setBroken(true)}/>
     : <Text style={styles.initial} numberOfLines={2}>{channel.title}</Text>;
 });
 
-function Program({channel, guide, compact, favorite, toggle, canFavorite, controls, open}) {
+const Backdrop = memo(function Backdrop({channel, picture}) {
   const [broken, setBroken] = useState('');
-  const picture = guide?.art || channel.backdrop;
   const image = picture && picture !== broken;
+  return <View pointerEvents="none" style={styles.artBoard}>
+    {image ? <Image accessible={false} source={{uri: picture}} resizeMode="cover" fadeDuration={0}
+      resizeMethod="resize" onError={() => setBroken(picture)} style={styles.backdrop}/>
+    : <View style={styles.station}>
+      <View style={styles.orbit}/><View style={[styles.orbit, styles.inner]}/>
+      <View style={styles.largeLogo}><LiveLogo key={channel.id} channel={channel}/></View>
+    </View>}
+    <Image accessible={false} source={require('../assets/browse/live-gradient.png')} style={styles.fade} resizeMode="stretch" fadeDuration={0}/>
+  </View>;
+});
+
+function Program({channel, guide, compact, favorite, toggle, canFavorite, controls, open}) {
   const progress = guide && Math.max(0, Math.min(1, (Date.now() - guide.start) / (guide.end - guide.start)));
   return <View style={styles.program}>
-    <View pointerEvents="none" style={styles.artBoard}>
-      {image ? <Image accessible={false} source={{uri: picture}} resizeMode="cover" fadeDuration={120}
-        resizeMethod="resize" onError={() => setBroken(picture)} style={styles.backdrop}/>
-      : <View style={styles.station}>
-        <View style={styles.orbit}/><View style={[styles.orbit, styles.inner]}/>
-        <View style={styles.largeLogo}><LiveLogo key={channel.id} channel={channel}/></View>
-      </View>}
-      <Image accessible={false} source={require('../assets/browse/spotlight-shade.png')} style={styles.fade} resizeMode="stretch" fadeDuration={0}/>
-      <Image accessible={false} source={require('../assets/player/shade.png')} style={styles.bottomFade} resizeMode="stretch" fadeDuration={0}/>
-    </View>
+    <Backdrop channel={channel} picture={guide?.art || channel.backdrop}/>
     <View style={[styles.copy, compact && styles.smallCopy]}>
       <View style={styles.eyebrow}>
         <View style={styles.live}><View style={styles.dot}/><Text style={styles.liveText}>CANLI</Text></View>
@@ -136,8 +138,7 @@ const styles = StyleSheet.create({
   program: {flex:1,justifyContent:'center',paddingTop:58},
   artBoard: {position:'absolute',top:0,bottom:-94,right:0,left:0},
   backdrop: {position:'absolute',top:0,right:0,bottom:0,width:'81%'},
-  fade: {position:'absolute',left:0,top:0,width:'100%',height:'100%',tintColor:'#090a0e'},
-  bottomFade: {position:'absolute',bottom:0,width:'100%',height:'63%',tintColor:'#090a0e'},
+  fade: {position:'absolute',left:0,top:0,width:'100%',height:'100%'},
   station: {position:'absolute',width:'46%',top:'12%',right:'3%',height:'66%',alignItems:'center',justifyContent:'center'},
   orbit: {position:'absolute',width:'126%',height:'106%',borderRadius:320,backgroundColor:'#140f16',borderWidth:1,borderColor:'#2e1723',transform:[{rotate:'-16deg'}]},
   inner: {width:'93%',height:'84%',backgroundColor:'#22111c',borderColor:'#481725'},
