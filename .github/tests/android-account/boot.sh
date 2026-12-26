@@ -7,11 +7,16 @@ yes | sdkmanager --licenses >/dev/null
 image='system-images;android-36;google-tv;x86_64'
 sdkmanager --install platform-tools emulator "$image" --channel=0 >/dev/null ||
   sdkmanager --install platform-tools emulator "$image" --channel=0 >/dev/null
-echo no | avdmanager create avd -n screen --package "$image" --device tv_1080p
-printf 'hw.cpu.ncore=2\nhw.ramSize=2048M\n' >> "$HOME/.android/avd/screen.avd/config.ini"
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --force -n screen --package "$image" --device tv_1080p \
+  -p "$ANDROID_AVD_HOME/screen.avd"
+"$ANDROID_SDK_ROOT/emulator/emulator" -list-avds | grep -Fx screen
 adb start-server
 for attempt in 1 2; do
-  nohup "$ANDROID_SDK_ROOT/emulator/emulator" -port 5554 -avd screen -no-window -no-snapshot \
+  nohup "$ANDROID_SDK_ROOT/emulator/emulator" -port 5554 -avd screen -memory 2048 -cores 2 -no-window -no-snapshot \
     -noaudio -no-boot-anim -gpu swiftshader >"$RUNNER_TEMP/boot.log" 2>&1 </dev/null &
   pid=$!
   if timeout 220 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'; then
@@ -23,6 +28,7 @@ for attempt in 1 2; do
     adb install --abi x86_64 clients/expo-tv/android/app/build/outputs/apk/release/app-release.apk
     exit 0
   fi
+  tail -n 16 "$RUNNER_TEMP/boot.log"
   kill "$pid" || true
   wait "$pid" || true
 done
