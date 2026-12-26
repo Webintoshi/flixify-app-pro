@@ -1,0 +1,98 @@
+name: Android TV ExoPlayer checks
+on:
+  push:
+    branches: [codex/nova-tv-exoplayer-1227]
+    paths:
+      - 'clients/expo-tv/**'
+      - '.github/tests/expo-tv/**'
+      - '.github/workflows/android-tv-exoplayer.yml'
+permissions:
+  contents: read
+jobs:
+  tv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    env:
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test the Android TV source and create a disposable local media build
+        run: |
+          set -euo pipefail
+          cd clients/expo-tv
+          npm ci --workspaces=false --include=dev --no-audit --no-fund
+          npm test
+          python3 ../../.github/tests/expo-tv/prepare-exo-test.py
+          npm pack expo-template-bare-minimum@56.0.38 --pack-destination "$RUNNER_TEMP" --silent
+          npx expo prebuild --platform android --no-install --template "$RUNNER_TEMP/expo-template-bare-minimum-56.0.38.tgz"
+          res=android/app/src/main/res
+          mkdir -p "$res/raw"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost" -keyout "$RUNNER_TEMP/key.pem" -out "$RUNNER_TEMP/cert.pem" 2>/dev/null
+          cp "$RUNNER_TEMP/cert.pem" "$res/raw/exo_test.pem"
+          echo '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config><domain includeSubdomains="false">localhost</domain><trust-anchors><certificates src="@raw/exo_test"/></trust-anchors></domain-config></network-security-config>' > "$res/xml/flixify_network.xml"
+      - name: Compile Media3 and verify the APK has no VLC libraries
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cd clients/expo-tv/android
+          log="$RUNNER_TEMP/gradle.log"
+          if ! ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=3 2>&1 | tee "$log"; then
+            grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)|Read timed out' "$log"
+            sleep 10
+            ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2 --refresh-dependencies
+          fi
+          apk=app/build/outputs/apk/release/app-release.apk
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files.txt"
+          if grep -Ei 'libvlc|videolan' "$RUNNER_TEMP/apk-files.txt"; then exit 1; fi
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --offline --max-workers=2 > "$RUNNER_TEMP/runtime.txt"
+          if grep -Ei 'libvlc|videolan' "$RUNNER_TEMP/runtime.txt"; then exit 1; fi
+          grep -Eo 'androidx.media3:media3-[a-z0-9-]+:[0-9.]+' "$RUNNER_TEMP/runtime.txt" | sort -u > "$GITHUB_WORKSPACE/evidence/media3.txt"
+          grep -F 'media3-exoplayer-hls' "$GITHUB_WORKSPACE/evidence/media3.txt"
+          cd "$GITHUB_WORKSPACE"
+          bash .github/tests/expo-tv/build-exo-remote.sh
+      - name: Prepare local HLS video, HLS audio and MP4 with embedded timecode
+        run: |
+          sudo chmod a+rw /dev/kvm
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install 'pillow==11.3.0' 'imageio-ffmpeg==0.6.0'
+          mkdir "$RUNNER_TEMP/media"
+          cd "$RUNNER_TEMP/media"
+          "$RUNNER_TEMP/venv/bin/python" "$GITHUB_WORKSPACE/.github/tests/expo-tv/generate-exo-media.py"
+      - name: Google TV 1080p playback and D-pad
+        id: screen
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with: &emulator
+          api-level: 36
+          target: google-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-boot-timeout: 220
+          ram-size: 2048M
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader
+          script: bash .github/tests/expo-tv/capture-exo.sh
+      - name: Retry only if emulator startup failed
+        id: retry
+        if: steps.screen.outcome == 'failure' && hashFiles('evidence/fixture.log') == ''
+        uses: reactivecircus/android-emulator-runner@v2
+        with: *emulator
+      - name: Require a successful TV run
+        if: always() && !cancelled()
+        run: test "${{ steps.screen.outcome }}" = success || test "${{ steps.retry.outcome }}" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flixify-exo-screen-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 5
+          if-no-files-found: warn

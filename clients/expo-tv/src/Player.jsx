@@ -7,6 +7,7 @@ import ScenePreview from './ScenePreview';
 import {canPreview, clock} from './scenePreview.mjs';
 import PlayerTimeline from './PlayerTimeline';
 import PlayerPanel from './PlayerPanel';
+import {PlayerIdentity, RadioBackdrop} from './PlayerIdentity';
 import PlayerGuide, {LiveInfo} from './PlayerGuide';
 import {firstData, firstFrame, recovered, startupStages} from './timing';
 
@@ -38,7 +39,7 @@ const messages = {
 };
 const initialProgress = {positionMs: 0, durationMs: 0, seekable: false};
 export const initialPlayerOptions = {volume: 100, audibleVolume: 100, speed: 1, fillScreen: false};
-let vlcView;
+let playerView;
 
 class SurfaceBoundary extends React.Component {
   state = {failed: false};
@@ -51,8 +52,8 @@ class SurfaceBoundary extends React.Component {
 }
 
 const PlayerSurface = React.forwardRef(function PlayerSurface(props, ref) {
-  vlcView ??= requireNativeView('FlixifyVlc');
-  const Surface = vlcView;
+  playerView ??= requireNativeView('FlixifyPlayer');
+  const Surface = playerView;
   return <Surface {...props} ref={ref}/>;
 });
 
@@ -63,12 +64,13 @@ function Control({icon, label, onPress, onFocus, preferred, disabled, compact, .
   const expanded = !compact && guide;
   return <TvControl label={label} preferred={preferred} disabled={disabled} focusable={!disabled}
     onPress={onPress} onFocus={onFocus} focusStyle={styles.focused}
-    style={focused => [styles.control, compact && styles.compact, expanded && styles.pill, play && styles.primary, focused && styles.focused]} {...props}>
+    style={[styles.control, play && styles.primary, compact && styles.compact, expanded && styles.pill]} {...props}>
     {focused => {
       const tintColor = focused ? '#0a0b0d' : '#fff';
       return <>
+        {focused && play && <View style={styles.halo}/>}
         <Image source={icons[icon]} accessible={false} resizeMode="contain"
-          style={[styles.icon, {tintColor}]}/>
+          style={[styles.icon, (seconds || play) && styles.mainIcon, {tintColor}]}/>
         {seconds && <Text accessible={false} style={[styles.seconds, {color: tintColor}]}>10</Text>}
         {expanded && <Text numberOfLines={1} style={[styles.buttonLabel, {color: tintColor}]}>
           {label}
@@ -92,9 +94,10 @@ const ControlCaption = React.forwardRef(function ControlCaption({target, compact
   const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
   const hasButtonText = !compact && label === 'guide';
   return <View style={styles.captionSlot} pointerEvents="none">
-    <Text numberOfLines={1} style={styles.controlLabel}>
-      {previewable && label === 'play' && !compact ? '↑  Sahne seç' : !hasButtonText && focusCaption}
-    </Text>
+    {previewable && label === 'play' && !compact ? <>
+      <View style={styles.key}><Image source={require('../assets/browse/down.png')} style={styles.up}/></View>
+      <Text numberOfLines={1} style={styles.controlLabel}>Sahne seç</Text>
+    </> : <Text numberOfLines={1} style={styles.controlLabel}>{!hasButtonText && focusCaption}</Text>}
   </View>;
 });
 
@@ -295,7 +298,7 @@ export default function Player({
 
   function closePanel() {
     trackOperation.current++;
-    if (live && ['volume', 'audio', 'subtitles'].includes(panel)) {
+    if (live && !audioOnly && ['volume', 'audio', 'subtitles'].includes(panel)) {
       setSettingOrigin(panel);
       setPanel('settings');
       return;
@@ -381,12 +384,14 @@ export default function Player({
 
   return <View style={styles.screen}>
     {video}
+    {audioOnly && <RadioBackdrop title={title} playing={status === 'playing'} paused={paused}/>}
     {!visible && !panel && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
       hasTVPreferredFocus focusable style={StyleSheet.absoluteFill} onPress={reveal}/>}
     {visible && !panel && <>
+      <PlayerIdentity kind={audioOnly ? 'radio' : live ? 'live' : kind} compact={compact}/>
       <Image source={shade} accessible={false} pointerEvents="none" resizeMode="stretch" style={styles.shade}/>
       <View style={[styles.bottom, compact && styles.narrow]}>
-        {live
+        {audioOnly ? null : live
           // Cache only the small static programme strip while the overlay is
           // visible. Video, full-screen shade and buttons stay outside it.
           ? <View renderToHardwareTextureAndroid style={compact ? styles.compactProgram : styles.program}>
@@ -395,10 +400,11 @@ export default function Player({
             </View>
           : <>
             <View style={styles.heading}>
+              <View style={styles.marker}/>
               <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, compact && styles.smallTitle]}>{title}</Text>
               {progress.durationMs > 0 && <View style={styles.clock}>
                 <Text style={styles.elapsed}>{clock(progress.positionMs)}</Text>
-                <Text style={styles.duration}> / {clock(progress.durationMs)}</Text>
+                <Text style={styles.duration}>  /  {clock(progress.durationMs)}</Text>
               </View>}
             </View>
             {progress.durationMs > 0 && <PlayerTimeline start={clock(progress.positionMs)} end={clock(progress.durationMs)}
@@ -425,8 +431,10 @@ export default function Player({
           {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
           {kind === 'episode' && button('episodes', 'episodes', 'Sezonlar ve bölümler', () => openPanel('episodes'))}
-          {button('settings', 'settings', 'Oynatıcı ayarları', () => openPanel('settings'))}
-          {button('fullscreen', 'fullscreen', 'Tam ekran', fullscreen, terminal || waiting)}
+          {!audioOnly && !compact && <View style={styles.divider}/>}
+          {audioOnly && button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
+          {!audioOnly && button('settings', 'settings', 'Oynatıcı ayarları', () => openPanel('settings'))}
+          {!audioOnly && button('fullscreen', 'fullscreen', 'Tam ekran', fullscreen, terminal || waiting)}
           {button('back', 'back', 'Oynatıcıyı kapat', close)}
         </View>
       </View>
@@ -453,8 +461,9 @@ export default function Player({
 const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#000'},
   surface: StyleSheet.absoluteFill,
-  heading: {flexDirection:'row', alignItems:'center', gap:22, justifyContent:'space-between'},
-  title: {flexShrink:1, color:'#fff', fontSize:18, lineHeight:23, fontWeight:'600', letterSpacing:-0.2,
+  heading: {flexDirection:'row', alignItems:'center', gap:10},
+  marker: {width:3, height:18, backgroundColor:'#ff3455', borderRadius:2},
+  title: {flex:1, color:'#fff', fontSize:18, lineHeight:23, fontWeight:'600', letterSpacing:-0.2,
     textShadowColor:'#0009', textShadowRadius:4},
   smallTitle: {fontSize:16, lineHeight:21},
   clock: {flexDirection:'row', alignItems:'center'},
@@ -462,18 +471,21 @@ const styles = StyleSheet.create({
   duration: {color:'#d3d4d9', fontSize:13, fontVariant:['tabular-nums']},
   messageArea: {...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', gap: 10},
   message: {color: '#faf6fa', fontSize: 17, backgroundColor: 'rgba(16,12,17,0.76)', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8},
-  bottom: {position: 'absolute', left: '4.5%', right: '4.5%', bottom: 25, gap: 13},
+  bottom: {position: 'absolute', left: '4.5%', right: '4.5%', bottom: 26, gap: 15},
   narrow: {left: 24, right: 24, bottom: 19, gap: 10},
-  shade: {position: 'absolute', bottom: 0, width: '100%', height: 248, maxHeight: '90%'},
-  controls: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  shade: {position: 'absolute', bottom: 0, width: '100%', height: 267, maxHeight: '90%'},
+  controls: {flexDirection: 'row', alignItems: 'center', gap: 9},
   tight: {gap: 4},
   control: {
     width: 40, height: 40, borderRadius: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: 'transparent',
   },
   compact: {width: 35, height: 35, flexShrink: 1},
-  pill: {width: 139, gap: 7},
-  primary: {backgroundColor: '#ffffff29'},
+  pill: {width: 138, gap: 7, backgroundColor:'#ffffff1a'},
+  primary: {width:46, height:46, borderRadius:23, backgroundColor:'#ffffff2c'},
+  halo: {position:'absolute', top:-6, bottom:-6, left:-6, right:-6, borderRadius:28, borderWidth:1.5, borderColor:'#ffffff78'},
+  divider: {width:1, height:20, backgroundColor:'#ffffff42', marginHorizontal:5},
+  mainIcon: {width:25, height:25},
   focused: {backgroundColor:'#fff', borderColor:'#fff'},
   icon: {width: 22, height: 22},
   arrow: {width: 13, height: 13},
@@ -482,6 +494,8 @@ const styles = StyleSheet.create({
   program: {gap: 14},
   compactProgram: {gap: 10},
   // A caption change must not affect the positions of the surrounding targets.
-  captionSlot: {flex: 1, alignSelf: 'stretch'},
-  controlLabel: {...StyleSheet.absoluteFill, textAlignVertical: 'center', textAlign: 'center', color: '#e1e2e6', fontSize: 13, fontWeight: '500'},
+  captionSlot: {flex:1, flexDirection:'row', justifyContent:'center', alignItems:'center', gap:7},
+  key: {width:21, height:18, borderWidth:1, borderColor:'#ffffff80', borderRadius:5, justifyContent:'center', alignItems:'center'},
+  up: {width:13, height:13, tintColor:'#fff', transform:[{rotate:'180deg'}]},
+  controlLabel: {flexShrink:1, textAlign: 'center', color: '#e1e2e6', fontSize: 13, fontWeight: '500'},
 });

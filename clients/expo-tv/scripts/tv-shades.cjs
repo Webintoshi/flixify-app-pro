@@ -36,3 +36,23 @@ for (let y = 0; y < player.height; y++) {
   }
 }
 writeFileSync(join(__dirname, '../assets/player/overlay.png'), PNG.sync.write(player));
+
+// Radio has no video. A static waveform and two soft lights keep GPU work
+// constant even when a station has no artwork.
+const wave = new PNG({width: 960, height: 540});
+for (let y = 0; y < wave.height; y++) {
+  for (let x = 0; x < wave.width; x++) {
+    const u = x / wave.width, v = y / wave.height;
+    const glow = (cx, cy, radius) => Math.exp(-((u-cx)**2 + (v-cy)**2) / radius);
+    const left = glow(.15,.32,.086), right = glow(.82,.54,.085);
+    let lines = 0;
+    for (let i = 0; i < 20; i++) {
+      const center = .44 + Math.sin(8*u - 1 + i*.079)*(.12 + i*.002) + Math.sin(12*u+i*.15)*.046;
+      lines = Math.max(lines, Math.max(0,1-Math.abs(v-center)*480) * (1-i/26));
+    }
+    lines *= Math.min(1, Math.abs(u-.5)*3.3);
+    wave.data.set([12+58*left+32*right+85*lines,13+12*left+9*right+35*lines,
+      25+33*left+62*right+65*lines,255].map(Math.round), (y*wave.width+x)*4);
+  }
+}
+writeFileSync(join(__dirname, '../assets/player/radio.png'), PNG.sync.write(wave));

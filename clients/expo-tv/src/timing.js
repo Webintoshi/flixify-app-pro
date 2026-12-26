@@ -92,7 +92,7 @@ export function startupStages(id, stages) {
     if (Number.isFinite(value) && value >= 0) result[name] = Math.round(value);
     else delete result[name];
   }
-  result.playerDecoder = stages.decoder === 'media3' ? 'Media3' : stages.decoder === 'mediacodec' ? 'MediaCodec' : 'VLC';
+  result.playerDecoder = 'Media3 ExoPlayer';
   persist();
 }
 

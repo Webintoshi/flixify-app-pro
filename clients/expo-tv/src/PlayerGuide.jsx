@@ -28,6 +28,7 @@ export function LiveInfo({channel, title, guide, paused, terminal, compact}) {
       <View style={s.identity}>
         <View style={s.line}>
           {!terminal && <View style={[s.flag, paused && s.paused]}>
+            {!paused && <View style={s.liveDot}/>}
             <Text style={s.live}>{paused ? 'DURAKLATILDI' : 'CANLI'}</Text>
           </View>}
           {!!guide?.now && <Text numberOfLines={1} style={s.channel}>{title}</Text>}
@@ -145,17 +146,18 @@ const s = StyleSheet.create({
   logoArt: {width: '100%', height: '100%'},
   largeLogo: {width: 74, height: 53, borderRadius: 9, padding: 5},
   info: {flexDirection: 'row', alignItems: 'center', gap: 15},
-  identity: {flex: 1, gap: 2},
+  identity: {flex: 1, gap: 5},
   line: {flexDirection: 'row', gap: 9, alignItems: 'center'},
-  flag: {paddingVertical: 2, paddingHorizontal: 7, borderRadius: 4, backgroundColor: '#d31435'},
+  flag: {flexDirection:'row', gap:5, alignItems:'center', paddingVertical:3, paddingHorizontal:8, borderRadius:5, backgroundColor:'#d51437'},
+  liveDot: {width:6, height:6, borderRadius:3, backgroundColor:'#fff'},
   paused: {backgroundColor: '#30343e'},
   live: {color: '#fff', fontSize: 11, lineHeight: 15, fontWeight: '800', letterSpacing: 0.6},
   channel: {flexShrink: 1, color: '#fff', fontSize: 16, fontWeight: '600', textShadowColor: '#000', textShadowRadius: 4},
-  headline: {color: '#fff', fontSize: 31, lineHeight: 37, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 5},
-  smaller: {fontSize: 24, lineHeight: 29},
-  next: {maxWidth: '34%', alignItems: 'flex-end', gap: 4},
+  headline: {color: '#fff', fontSize: 22, lineHeight: 27, fontWeight: '600', letterSpacing: -0.3, textShadowColor: '#000', textShadowRadius: 5},
+  smaller: {fontSize: 18, lineHeight: 23},
+  next: {maxWidth:'34%', paddingLeft:18, borderLeftWidth:1, borderColor:'#ffffff46', gap:5},
   nextLabel: {fontSize: 12, color: '#e1e2e7', letterSpacing: 1, fontWeight: '700'},
-  nextTitle: {fontSize: 18, fontWeight: '600', color: 'white'},
+  nextTitle: {fontSize: 16, fontWeight: '600', color: 'white'},
   overlay: {...StyleSheet.absoluteFill, justifyContent: 'flex-end', paddingBottom: 26},
   shade: {position: 'absolute', width: '100%', height: 336, maxHeight: '100%', bottom: 0},
   dot: {height: 8, width: 8, borderRadius: 4, backgroundColor: accent},
@@ -173,7 +175,7 @@ const s = StyleSheet.create({
   cover: {position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'},
   art: {opacity: 0.72},
   bright: {backgroundColor: '#303542'},
-  focus: {borderColor: '#fff'},
+  focus: {borderColor: '#ff4864'},
   cardTop: {marginTop: 11, marginHorizontal: 11, flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
   name: {flex: 1, fontSize: 15, fontWeight: '700', color: 'white', textShadowColor: '#000', textShadowRadius: 5},
   copy: {gap: 3, marginHorizontal: 11, marginBottom: 13},

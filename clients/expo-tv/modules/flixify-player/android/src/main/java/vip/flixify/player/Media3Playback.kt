@@ -35,11 +35,19 @@ import java.util.concurrent.atomic.AtomicLong
 internal class Media3Playback(
   private val context: Context,
   private val view: PlayerView,
-  private val listener: VlcPlayback.Listener,
-  private val fallback: (stalledAt: Long?) -> Unit
+  private val listener: Listener
 ) {
+  interface Listener {
+    fun onState(state: String)
+    fun onFirstData()
+    fun onFirstFrame()
+    fun onStartup(stages: Map<String, Any>)
+    fun onRecovered(elapsedMs: Long)
+    fun onProgress(positionMs: Long, durationMs: Long, seekable: Boolean)
+  }
+
   companion object {
-    private const val TAG = "FlixifyVlc"
+    private const val TAG = "FlixifyPlayer"
     private const val OPEN_TIMEOUT_MS = 14_000L
     private const val FIRST_FRAME_TIMEOUT_MS = 4_500L
     private const val LIVE_STALL_TIMEOUT_MS = 2_500L
@@ -71,13 +79,19 @@ internal class Media3Playback(
     @Volatile var frameSeen = false
   }
 
-  private class Session(val media: MediaItem, val live: Boolean, val expiresAt: Long, val requestedAt: Long) {
+  private class Session(val media: MediaItem, request: PlaybackSource, val requestedAt: Long) {
+    val live = request.live
+    val audioOnly = request.audioOnly
+    val expiresAt = request.expiresAt
+    var retriedOpen = false
+    var audioPositionMs = C.TIME_UNSET
+    var audioAdvancing = false
     val firstDataAt = AtomicLong(-1L)
     val lastDataAt = AtomicLong(requestedAt)
-    val lastFrameAt = AtomicLong(requestedAt)
+    val lastOutputAt = AtomicLong(requestedAt)
     var openAt = -1L
     var trackAt = -1L
-    var hasFrame = false
+    var hasOutput = false
     var startBudgetAt = requestedAt
     var reportedAt = 0L
     var recoveryAt: Long? = null
@@ -92,6 +106,7 @@ internal class Media3Playback(
   private var player: ExoPlayer? = null
   private var session: Session? = null
   private var callbacks: Player.Listener? = null
+  private var analytics: AnalyticsListener? = null
   private var lastState: String? = null
   private var volume = 1f
   private var speed = 1f
@@ -106,8 +121,6 @@ internal class Media3Playback(
       detachSession()
       reused.stop()
       reused.clearMediaItems()
-      reused.trackSelectionParameters = reused.trackSelectionParameters.buildUpon()
-        .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
       Log.i(TAG, "Switching channel on existing Media3 player")
     }
     if (expiresAt <= System.currentTimeMillis()) {
@@ -125,7 +138,7 @@ internal class Media3Playback(
       else -> return fail()
     }
     val item = MediaItem.Builder().setUri(request.uri).setMimeType(mime).build()
-    val source = Session(item, live, expiresAt, requestedAt)
+    val source = Session(item, request, requestedAt)
     session = source
     val exo = reused ?: try {
       val load = DefaultLoadControl.Builder()
@@ -137,65 +150,61 @@ internal class Media3Playback(
         .setLoadControl(load)
         .build()
     } catch (failure: RuntimeException) {
-      switchToVlc("init-${failure.javaClass.simpleName}")
-      return
+      Log.w(TAG, "Media3 init failed: ${failure.javaClass.simpleName}")
+      return fail()
     }
     player = exo
     // Keep the displayed frame during VOD re-preparation, never across sessions.
     view.setKeepContentOnPlayerReset(!live)
-    view.player = exo
-    if (reused == null) exo.addAnalyticsListener(object : AnalyticsListener {
+    // A radio station can carry a static video track. Don't allocate a video
+    // decoder for it. Clear both disables and overrides on each channel change.
+    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+      .clearOverrides()
+      .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, source.audioOnly)
+      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, source.audioOnly)
+      .build()
+    view.player = if (source.audioOnly) null else exo
+    val metrics = object : AnalyticsListener {
+      override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+        if (session === source && source.audioOnly) source.audioAdvancing = true
+      }
+
       override fun onVideoDecoderInitialized(
         eventTime: AnalyticsListener.EventTime,
         decoderName: String,
         initializedTimestampMs: Long,
         initializationDurationMs: Long
       ) {
-        if (player === exo) Log.i(TAG, "Media3 video decoder=$decoderName")
+        if (session === source) Log.i(TAG, "Media3 video decoder=$decoderName")
       }
-    })
+    }
+    analytics = metrics
+    exo.addAnalyticsListener(metrics)
+    val contentType = if (source.audioOnly) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE
     exo.setAudioAttributes(
-      AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+      AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(contentType).build(),
       true
     )
     exo.setHandleAudioBecomingNoisy(true)
     exo.volume = volume
-    observeFrames(exo, source)
+    if (!source.audioOnly) observeFrames(exo, source)
     if (!source.live) exo.setPlaybackSpeed(speed)
     source.positionMs = if (live) 0L else initialPositionMs
     val events = object : Player.Listener {
       override fun onTracksChanged(tracks: Tracks) {
-        if (session === source && source.trackAt < 0 &&
-          tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }) {
+        val type = if (source.audioOnly) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_VIDEO
+        if (session === source && source.trackAt < 0 && tracks.isTypeSelected(type)) {
           source.trackAt = SystemClock.elapsedRealtime()
         }
       }
 
       override fun onRenderedFirstFrame() {
-        if (session !== source) return
-        val now = SystemClock.elapsedRealtime()
-        val since = source.recoveryAt
-        if (since != null) {
-          source.recoveryAt = null
-          source.resumedAt = now
-          source.lastFrameAt.set(now)
-          publishState(exo, source)
-          if (source.live && exo.playWhenReady) listener.onRecovered(now - since)
-          reportProgress(exo, source)
-          return
-        }
-        if (source.hasFrame) return
-        source.hasFrame = true
-        source.lastFrameAt.set(now)
-        publishState(exo, source)
-        listener.onFirstFrame()
-        reportStartup(source, now)
-        reportProgress(exo, source)
+        if (session === source && !source.audioOnly) outputReady(exo, source, SystemClock.elapsedRealtime())
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (session !== source) return
-        if (playbackState == Player.STATE_READY && !source.hasFrame) {
+        if (playbackState == Player.STATE_READY && !source.hasOutput) {
           Log.i(TAG, "Media3 ready bufferedMs=${exo.bufferedPosition}")
         }
         if (playbackState == Player.STATE_ENDED && source.live) {
@@ -215,9 +224,8 @@ internal class Media3Playback(
         when {
           generateSequence<Throwable>(error) { it.cause }.any { it is UntrustedMedia } -> fail()
           response?.responseCode == 401 || response?.responseCode == 403 -> fail()
-          source.seek != null || source.hasFrame && (source.live || error.cause is java.io.IOException) ->
+          source.seek != null || error.cause is java.io.IOException || source.hasOutput && source.live ->
             scheduleRecovery("error-${error.errorCode}")
-          !source.hasFrame -> switchToVlc("error-${error.errorCode}")
           else -> fail()
         }
       }
@@ -240,7 +248,40 @@ internal class Media3Playback(
     if (session === source) clock.post(tick)
   }
 
+  private fun outputReady(exo: ExoPlayer, source: Session, now: Long) {
+    source.lastOutputAt.set(now)
+    val since = source.recoveryAt
+    if (since != null) {
+      source.recoveryAt = null
+      source.resumedAt = now
+      publishState(exo, source)
+      if (source.live && exo.playWhenReady) listener.onRecovered(now - since)
+      reportProgress(exo, source)
+    } else if (!source.hasOutput) {
+      source.hasOutput = true
+      publishState(exo, source)
+      listener.onFirstFrame()
+      reportStartup(source, now)
+      reportProgress(exo, source)
+    }
+  }
+
+  // A radio never has a first video frame. Require a selected audio track,
+  // playback clock movement and evidence that audio has reached the sink.
+  private fun watchAudio(exo: ExoPlayer, source: Session, now: Long) {
+    if (!exo.isPlaying || !exo.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return
+    val position = exo.currentPosition
+    val previous = source.audioPositionMs
+    source.audioPositionMs = position
+    if (previous == C.TIME_UNSET || previous == position) return
+    if (source.audioAdvancing || (exo.audioDecoderCounters?.renderedOutputBufferCount ?: 0) > 0) {
+      outputReady(exo, source, now)
+    }
+  }
+
   private fun prepare(exo: ExoPlayer, source: Session, positionMs: Long) {
+    source.audioAdvancing = false
+    source.audioPositionMs = C.TIME_UNSET
     // A new media source restarts live at the current edge, without reusing a stale byte offset.
     val http = DefaultHttpDataSource.Factory()
       .setConnectTimeoutMs(8_000)
@@ -304,21 +345,22 @@ internal class Media3Playback(
       }
       val watching = exo.playWhenReady && exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
       if (!watching) source.watchFrom = now
-      if (watching && !source.hasFrame) {
+      if (watching && source.audioOnly) watchAudio(exo, source, now)
+      if (watching && !source.hasOutput) {
         val firstData = source.firstDataAt.get()
         if (now - source.startBudgetAt >= OPEN_TIMEOUT_MS ||
           firstData >= 0 && now - maxOf(firstData, source.startBudgetAt) >= FIRST_FRAME_TIMEOUT_MS) {
           Log.w(TAG, "Waiting for display lifecycle=${exo.playbackState} bufferedMs=${exo.bufferedPosition} positionMs=${exo.currentPosition}")
-          switchToVlc("first-frame")
-          return
+          recover(exo, source, "first-output")
+          if (session !== source) return
         }
       }
-      if (watching && source.hasFrame && exo.playbackState != Player.STATE_ENDED) {
-        val stallMs = now - maxOf(source.watchFrom, source.lastFrameAt.get())
+      if (watching && source.hasOutput && exo.playbackState != Player.STATE_ENDED) {
+        val stallMs = now - maxOf(source.watchFrom, source.lastOutputAt.get())
         if (source.recoveryAt != null) {
           val deadline = if (source.live) FIRST_FRAME_TIMEOUT_MS else OPEN_TIMEOUT_MS
           if (now - source.startBudgetAt >= deadline) {
-            if (source.live) switchToVlc("reconnect-timeout", source.recoveryAt) else fail()
+            fail()
             return
           }
         } else if (stallMs >= stallTimeout(exo, source, now)) {
@@ -326,7 +368,7 @@ internal class Media3Playback(
           if (session !== source) return
         }
       }
-      if (source.hasFrame && source.recoveryAt == null && now - source.reportedAt >= 750) {
+      if (source.hasOutput && source.recoveryAt == null && now - source.reportedAt >= 750) {
         reportProgress(exo, source)
         source.reportedAt = now
       }
@@ -368,12 +410,18 @@ internal class Media3Playback(
       prepare(exo, source, retry.targetMs)
       return
     }
-    val since = source.recoveryAt ?: maxOf(source.lastFrameAt.get(), source.watchFrom)
-    // A proven stream gets one fresh connection. Don't loop on a broken source.
-    if (!source.hasFrame || source.recoveryAt != null || source.resumedAt?.let { now - it < STABLE_WINDOW_MS } == true) {
-      if (source.live) switchToVlc(reason, since.takeIf { source.hasFrame }) else fail()
+    if (!source.hasOutput) {
+      if (source.retriedOpen) return fail()
+      source.retriedOpen = true
+      source.startBudgetAt = now
+      Log.i(TAG, "retry engine=media3 reason=$reason live=${source.live} opening=true")
+      exo.stop()
+      prepare(exo, source, source.positionMs)
       return
     }
+    val since = source.recoveryAt ?: maxOf(source.lastOutputAt.get(), source.watchFrom)
+    // A proven stream gets one fresh connection. Don't loop on a broken source.
+    if (source.recoveryAt != null || source.resumedAt?.let { now - it < STABLE_WINDOW_MS } == true) return fail()
     if (!source.live && !source.seekable && !exo.isCurrentMediaItemSeekable) {
       fail()
       return
@@ -385,12 +433,6 @@ internal class Media3Playback(
     Log.i(TAG, "retry engine=media3 reason=$reason live=${source.live} afterMs=${now - since}")
     exo.stop()
     prepare(exo, source, position)
-  }
-
-  private fun switchToVlc(reason: String, stalledAt: Long? = null) {
-    Log.i(TAG, "fallback engine=media3 reason=$reason")
-    close()
-    fallback(stalledAt)
   }
 
   fun setPaused(paused: Boolean) {
@@ -419,8 +461,8 @@ internal class Media3Playback(
       !exo.playWhenReady -> "paused"
       source.recoveryAt != null && source.live -> "reconnecting"
       source.seek != null || source.recoveryAt != null ||
-        source.hasFrame && exo.playbackState == Player.STATE_BUFFERING -> "buffering"
-      source.hasFrame -> "playing"
+        source.hasOutput && exo.playbackState == Player.STATE_BUFFERING -> "buffering"
+      source.hasOutput -> "playing"
       else -> "opening"
     })
   }
@@ -437,7 +479,9 @@ internal class Media3Playback(
     val data = source.firstDataAt.get().takeIf { it >= 0 }?.minus(source.requestedAt) ?: -1
     val track = source.trackAt.takeIf { it >= 0 }?.minus(source.requestedAt) ?: -1
     val frame = now - source.requestedAt
-    Log.i(TAG, "startup decoder=media3 output=surface attempts=0 openMs=$open dataMs=$data trackMs=$track decodeMs=-1 outputMs=$frame frameMs=$frame")
+    val output = if (source.audioOnly) "audio" else "surface"
+    val retries = if (source.retriedOpen) 1 else 0
+    Log.i(TAG, "startup decoder=media3 output=$output attempts=$retries openMs=$open dataMs=$data trackMs=$track decodeMs=-1 outputMs=$frame frameMs=$frame")
     listener.onStartup(mapOf(
       "decoder" to "media3", "openMs" to open, "dataMs" to data, "trackMs" to track,
       "decodeMs" to -1L, "outputMs" to frame, "frameMs" to frame
@@ -456,7 +500,7 @@ internal class Media3Playback(
   fun seekableDuration(): Long {
     val source = session ?: return 0L
     val exo = player ?: return 0L
-    if (source.live || !source.hasFrame || source.recoveryAt != null ||
+    if (source.live || !source.hasOutput || source.recoveryAt != null ||
       source.expiresAt <= System.currentTimeMillis()) return 0L
     source.seek?.let { return it.durationMs }
     return if (exo.isCurrentMediaItemSeekable) exo.duration.coerceAtLeast(0L) else 0L
@@ -466,7 +510,7 @@ internal class Media3Playback(
     // The renderer runs on the playback thread. Each command gets its own
     // acknowledgement object so an old callback cannot complete a newer seek.
     exo.setVideoFrameMetadataListener { presentationUs, _, _, _ ->
-      source.lastFrameAt.set(SystemClock.elapsedRealtime())
+      source.lastOutputAt.set(SystemClock.elapsedRealtime())
       if (seek != null && !seek.frameSeen &&
         presentationUs / 1_000L in (seek.targetMs - 1_500L)..(seek.targetMs + 1_500L)) {
         seek.frameSeen = true
@@ -569,6 +613,8 @@ internal class Media3Playback(
     clock.removeCallbacks(tick)
     callbacks?.let { player?.removeListener(it) }
     callbacks = null
+    analytics?.let { player?.removeAnalyticsListener(it) }
+    analytics = null
   }
 
   fun close() {

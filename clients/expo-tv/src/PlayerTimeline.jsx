@@ -20,7 +20,7 @@ export default function PlayerTimeline({start, end, width, seekable = false, liv
 const s = StyleSheet.create({
   timeline: {flexDirection: 'row', alignItems: 'center', gap: 14},
   time: {color: '#f4f5f9', fontSize: 14, fontWeight: '500', fontVariant: ['tabular-nums']},
-  track: {flex: 1, height: 3, backgroundColor: '#ffffff52', borderRadius: 2},
-  fill: {height: 3, backgroundColor: '#ff284c', borderRadius: 2, justifyContent: 'center'},
-  head: {position: 'absolute', right: -4.5, height: 9, width: 9, borderRadius: 5, backgroundColor: '#fff'},
+  track: {flex: 1, height: 4, backgroundColor: '#ffffff52', borderRadius: 2},
+  fill: {height: 4, backgroundColor: '#ff284c', borderRadius: 2, justifyContent: 'center'},
+  head: {position: 'absolute', right: -5, height: 10, width: 10, borderRadius: 5, backgroundColor: '#fff'},
 });

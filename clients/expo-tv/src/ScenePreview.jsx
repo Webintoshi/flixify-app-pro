@@ -12,7 +12,7 @@ const ScenePreview = React.forwardRef(function ScenePreview({
   const {width, height} = useWindowDimensions();
   const inset = Math.max(24, Math.round(width * .045));
   const track = width - 2 * inset;
-  const frame = Math.round(Math.min(222, width * .225, (height - 120) * 16 / 9));
+  const frame = Math.round(Math.min(244, width * .245, (height - 120) * 16 / 9));
   const {position, duration, delta, released, quick, committing, error} = view;
   const [candidate, setCandidate] = useState(null);
   const [picture, setPicture] = useState(null);
@@ -112,7 +112,12 @@ const ScenePreview = React.forwardRef(function ScenePreview({
       </View>
       <View style={s.row}>
         <Text style={s.time}>{target}</Text>
-        <Text style={s.hint} numberOfLines={1}>{moving && <Text style={s.speed}>{delta < 0 ? '◀◀' : '▶▶'}  {Math.abs(delta)/1000} sn     </Text>}{hint}</Text>
+        <View style={s.cues}>
+          {moving && <View style={s.badge}>
+            <Text style={s.speed}>{delta < 0 ? '◀◀' : '▶▶'}  {Math.abs(delta)/1000} sn</Text>
+          </View>}
+          <Text style={s.hint} numberOfLines={1}>{hint}</Text>
+        </View>
         <Text style={s.time}>{clock(duration)}</Text>
       </View>
     </View>
@@ -124,8 +129,8 @@ export default ScenePreview;
 const s = StyleSheet.create({
   shade: {position:'absolute', bottom:0, width:'100%', height:270, maxHeight:'100%'},
   bottom: {position:'absolute', bottom:27, gap:14},
-  frame: {alignItems:'center', borderRadius:8, overflow:'hidden'},
-  border: {borderWidth:1.5, borderColor:'#ffffffed'},
+  frame: {alignItems:'center', borderRadius:10, overflow:'hidden'},
+  border: {borderWidth:2, borderColor:'#ffffffed'},
   hidden: {opacity:0},
   timestamp: {position:'absolute', bottom:5, color:'#fff', backgroundColor:'#090b10d9', borderRadius:5,
     fontVariant:['tabular-nums'], fontWeight:'600', fontSize:12, paddingVertical:2, paddingHorizontal:8},
@@ -135,5 +140,7 @@ const s = StyleSheet.create({
   row: {flexDirection:'row', alignItems:'center', justifyContent:'space-between'},
   time: {color:'#fff', fontSize:14, fontWeight:'600', fontVariant:['tabular-nums']},
   hint: {color:'#e2e3e7', fontSize:13, fontWeight:'500', flexShrink:1},
-  speed: {color:'#fff', fontWeight:'700'},
+  cues: {height:25, flexDirection:'row', gap:12, alignItems:'center', flexShrink:1},
+  badge: {paddingHorizontal:9, paddingVertical:4, borderRadius:6, backgroundColor:'#cc1134'},
+  speed: {color:'#fff', fontSize:13, fontWeight:'700'},
 });
