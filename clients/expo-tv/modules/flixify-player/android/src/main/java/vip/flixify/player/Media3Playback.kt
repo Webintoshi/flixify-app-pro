@@ -368,7 +368,7 @@ internal class Media3Playback(
           if (session !== source) return
         }
       }
-      if (source.hasOutput && source.recoveryAt == null && now - source.reportedAt >= 750) {
+      if (source.hasOutput && source.recoveryAt == null && now - source.reportedAt >= 500) {
         reportProgress(exo, source)
         source.reportedAt = now
       }
@@ -447,6 +447,8 @@ internal class Media3Playback(
       if (source.recoveryAt != null) source.recoveryAt = now
     }
     exo.playWhenReady = shouldPlay
+    // Freeze the exact position for the first seek following a remote pause.
+    if (paused && source.hasOutput && source.seek == null) reportProgress(exo, source)
     if (shouldPlay && (source.live && exo.playbackState == Player.STATE_ENDED ||
       exo.playbackState == Player.STATE_IDLE && exo.playerError != null)) {
       recover(exo, source, "resume")

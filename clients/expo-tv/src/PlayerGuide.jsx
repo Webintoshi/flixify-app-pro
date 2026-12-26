@@ -9,6 +9,9 @@ import {guideSelection, slotTime} from './playerGuide.mjs';
 const shade = require('../assets/player/overlay.png');
 const accent = '#fa2547';
 const stationKey = item => item.id;
+const channelColors = ['#244f72','#85324d','#326665','#584882','#835035'];
+const cardShade = require('../assets/player/guide-shade.png');
+const placeholder = require('../assets/player/radio.png');
 
 const StationLogo = memo(function StationLogo({item, large = false}) {
   const [failed, setFailed] = useState(null);
@@ -44,18 +47,17 @@ export function LiveInfo({channel, title, guide, paused, terminal, compact}) {
   </>;
 }
 
-const GuideCard = memo(function GuideCard({item, program, artwork, range, progress, current, preferred, focus, select}) {
+const GuideCard = memo(function GuideCard({item, color, program, artwork, range, progress, current, preferred, focus, select}) {
   const [failed, setFailed] = useState(null);
   const showArt = artwork && failed !== artwork;
   return <TvControl label={'Kanal ' + item.title} selected={current} preferred={preferred}
     accessibilityHint={program}
     onFocus={() => focus(item)} onPress={() => select(item.id)} focusStyle={s.focus}
-    style={focused => [s.card, focused && s.bright]}>
-    {showArt && <>
-      <Image source={{uri: artwork}} resizeMode="cover" resizeMethod="resize" accessible={false} fadeDuration={0}
-        style={[s.cover, s.art]} onError={() => setFailed(artwork)}/>
-      <Image source={shade} accessible={false} resizeMode="stretch" style={s.cover}/>
-    </>}
+    style={[s.card, {backgroundColor:color}]}>
+    <Image source={placeholder} accessible={false} fadeDuration={0} resizeMode="cover" style={[s.cover,s.placeholder]}/>
+    {showArt && <Image source={{uri: artwork}} resizeMode="cover" resizeMethod="resize" accessible={false} fadeDuration={0}
+        style={s.cover} onError={() => setFailed(artwork)}/>}
+    <Image source={cardShade} accessible={false} fadeDuration={0} resizeMode="stretch" style={s.cover}/>
     <View style={s.cardTop}>
       <StationLogo item={item}/>
       <Text numberOfLines={1} style={s.name}>{item.title}</Text>
@@ -117,7 +119,7 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
     const slot = guideFor?.(item);
     const time = slot && slotTime(slot);
     return <View style={{width: stride, paddingHorizontal: 6}}>
-      <GuideCard item={item} program={slot?.now || channelLabel(item)} artwork={slot?.art} range={time?.range} progress={time?.width}
+      <GuideCard item={item} color={channelColors[index % channelColors.length]} program={slot?.now || channelLabel(item)} artwork={slot?.art} range={time?.range} progress={time?.width}
         current={index === channelIndex} preferred={shown && index === target} focus={focus} select={select}/>
     </View>;
   }, [stride, guideFor, channelIndex, shown, target, focus, select]);
@@ -164,17 +166,16 @@ const s = StyleSheet.create({
   watching: {flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1},
   watchingTitle: {color: '#fff', fontSize: 15, fontWeight: '600', flexShrink: 1},
   heading: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 36, gap: 15, marginBottom: 13},
-  headingText: {color: '#fff', fontSize: 24, fontWeight: '700', letterSpacing: -0.4},
+  headingText: {color: '#fff', fontSize: 21, fontWeight: '700', letterSpacing: -0.4},
   legend: {fontSize: 14, color: '#f8f8fa'},
-  guide: {height: 133, marginHorizontal: 30},
-  list: {height: 133},
+  guide: {height: 146, marginHorizontal: 30},
+  list: {height: 146},
   // Inset text only. Percent widths for the artwork and progress bar use the card's content box.
-  card: {height: 131, backgroundColor: '#1b1e27', borderRadius: 10, borderWidth: 3, justifyContent: 'space-between', overflow: 'hidden'},
+  card: {height: 144, backgroundColor: '#1b1e27', borderRadius: 10, borderWidth: 3, justifyContent: 'space-between', overflow: 'hidden'},
   // Set explicit image dimensions so the narrow gradient asset also covers
   // the full card on Android instead of taking its intrinsic width.
   cover: {position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'},
-  art: {opacity: 0.72},
-  bright: {backgroundColor: '#303542'},
+  placeholder: {opacity: .42},
   focus: {borderColor: '#ff4864'},
   cardTop: {marginTop: 11, marginHorizontal: 11, flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
   name: {flex: 1, fontSize: 15, fontWeight: '700', color: 'white', textShadowColor: '#000', textShadowRadius: 5},

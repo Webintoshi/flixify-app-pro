@@ -56,3 +56,14 @@ for (let y = 0; y < wave.height; y++) {
   }
 }
 writeFileSync(join(__dirname, '../assets/player/radio.png'), PNG.sync.write(wave));
+
+// Keep the middle of guide stills clear, with contrast for both text rows.
+const card = new PNG({width:2, height:128});
+const stops = [136,116,83,46,18,7,12,28,61,127,178,205,222,231,238,240];
+for (let y = 0; y < card.height; y++) {
+  const opacity = Math.round(255 * (1 - transmission(stops, y / (card.height - 1))));
+  for (let x = 0; x < card.width; x++) {
+    card.data.set([7, 9, 14, opacity], (y * card.width + x) * 4);
+  }
+}
+writeFileSync(join(__dirname, '../assets/player/guide-shade.png'), PNG.sync.write(card));

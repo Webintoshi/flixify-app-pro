@@ -85,16 +85,31 @@ shot() {
 launch live
 shot live
 press DPAD_DOWN
-sleep 1.5
+sleep .8
+shot guide-opening
+sleep 3
 shot guide
 before=$(startup_count)
 press DPAD_RIGHT
-sleep .7
+sleep .9
+shot guide-focus
 press DPAD_CENTER
 wait_output channel "$before"
 shot channel
 launch radio audio
 shot radio
+# Transition between audio-only and video on the same mounted surface.
+before=$(startup_count)
+press CHANNEL_DOWN
+wait_output from-radio "$before"
+shot from-radio
+before=$(startup_count)
+press CHANNEL_UP
+wait_output back-to-radio "$before" audio
+shot back-to-radio
+if (( $(player_log | grep -c 'Switching channel on existing Media3 player') < 3 )); then
+  fail 'missing Media3 channel reuse'
+fi
 launch episode
 shot episode
 
