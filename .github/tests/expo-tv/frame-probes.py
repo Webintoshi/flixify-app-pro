@@ -22,9 +22,12 @@ for name in ('TvHome', 'TvLive', 'PlayerGuide'):
     Path(f'src/Before{name}.jsx').write_bytes(old)
     source = 'src/Player.jsx' if name == 'PlayerGuide' else 'src/Browse.jsx'
     names = 'PlayerGuide, {LiveInfo}' if name == 'PlayerGuide' else name
-    binding = '{default: PlayerGuide, LiveInfo}' if name == 'PlayerGuide' else '{default: ' + name + '}'
-    replace(source, f"import {names} from './{name}';", "")
-    hook = "  const compact = useWindowDimensions().width < 740;" if name == "PlayerGuide" else "  const railWidth = 58;"
+    binding = '{default: ' + name + '}'
+    # The old LiveInfo assumes absolute coordinates in the previous player.
+    # Only swap the guide being measured, not the new player's info row.
+    keep = "import {LiveInfo} from './PlayerGuide';" if name == "PlayerGuide" else ""
+    replace(source, f"import {names} from './{name}';", keep)
+    hook = "  const {width} = useWindowDimensions();" if name == "PlayerGuide" else "  const railWidth = 58;"
     replace(source, hook,
             f"  const {binding} = qaPreviousUI ? require('./Before{name}') : require('./{name}');\n" + hook)
 

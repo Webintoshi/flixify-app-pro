@@ -260,6 +260,11 @@ without_program() {
   wait_frame live-without-program "$before" 9000
   last_channel 116
   photo 26-Spor-Oynatici
+  see 'TRT Spor'
+  if grep -Eq 'Program süresi|dk kaldı|SIRADAKİ' "$xml"; then
+    record 'Unexpected player schedule without guide data'
+    return 1
+  fi
   back
   see 'TRT Spor' focused
 }
@@ -399,7 +404,7 @@ home_previews() {
 }
 
 film() {
-  local before
+  local before action
   rail 'Filmler'
   see 'Big Buck Bunny' clickable
   before=$(start_count)
@@ -409,12 +414,26 @@ film() {
   photo 14-Film-Oynatici
   pause_video
   photo 15-Film-Duraklatildi
-  tap_here 'Oynatıcı ayarları'
+  # Use the D-pad to traverse a paused timeline, then restore focus on Back.
+  press RIGHT
+  # Android may use the first direction to exit touch mode after pause_video.
+  if dump && has 'Oynat' focused; then press RIGHT; fi
+  see '10 saniye geri sar' focused
+  press RIGHT
+  see '10 saniye ileri sar' focused
+  photo 15b-Film-Sarma
+  for action in 'Ses seviyesi' 'Ses parçaları' 'Altyazılar' 'Oynatıcı ayarları'; do
+    press RIGHT
+    see "$action" focused
+  done
+  press CENTER
   see 'Oynatma hızı'
   photo 16-Film-Ayarlari
   back
-  see 'Tam ekran' clickable
-  tap_here 'Tam ekran'
+  see 'Oynatıcı ayarları' focused
+  press RIGHT
+  see 'Tam ekran' focused
+  press CENTER
   photo 17-Film-Tam-Ekran
   press CENTER
   see 'Tam ekran' clickable

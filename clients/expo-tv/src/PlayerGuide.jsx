@@ -1,64 +1,70 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {FlatList, Image, Modal, StyleSheet, Text, TVFocusGuideView, View, useWindowDimensions} from 'react-native';
+import PlayerTimeline from './PlayerTimeline';
+import {clock} from './programGuide.mjs';
 import {TvControl} from './browseControls';
 import {channelLabel, countryLabel} from './browseCatalog.mjs';
 import {guideSelection, slotTime} from './playerGuide.mjs';
 
-const shade = require('../assets/player/shade.png');
+const shade = require('../assets/player/overlay.png');
 const accent = '#fa2547';
 const stationKey = item => item.id;
 
-const StationLogo = memo(function StationLogo({item}) {
+const StationLogo = memo(function StationLogo({item, large = false}) {
   const [failed, setFailed] = useState(null);
   if (!item?.art || failed === item.art) return null;
-  return <View style={s.logo}>
+  return <View style={[s.logo, large && s.largeLogo]}>
     <Image accessible={false} style={s.logoArt} resizeMode="contain" resizeMethod="resize"
       fadeDuration={0} source={{uri: item.art}} onError={() => setFailed(item.art)}/>
   </View>;
 });
 
-export function LiveInfo({channel, title, guide, canBrowse, paused}) {
+export function LiveInfo({channel, title, guide, paused, terminal, compact}) {
   const time = slotTime(guide);
+  const nextStart = Number.isFinite(guide?.nextStart) ? clock(guide.nextStart) : '';
   return <>
-    <View style={s.bar}>
-      <StationLogo item={channel}/>
-      <Text numberOfLines={1} style={s.channel}>{title}</Text>
-      <View style={s.flag}><View style={s.dot}/><Text style={s.live}>{paused ? 'DURAKLATILDI' : 'CANLI'}</Text></View>
-      <View style={s.space}/>
-      {canBrowse && <View style={s.hint}>
-        <Image source={require('../assets/browse/down.png')} accessible={false} style={s.arrow}/>
-        <Text style={s.hintLabel}>Mini rehber</Text>
+    <View style={s.info}>
+      <StationLogo item={channel} large={!compact}/>
+      <View style={s.identity}>
+        <View style={s.line}>
+          {!terminal && <View style={[s.flag, paused && s.paused]}>
+            <Text style={s.live}>{paused ? 'DURAKLATILDI' : 'CANLI'}</Text>
+          </View>}
+          {!!guide?.now && <Text numberOfLines={1} style={s.channel}>{title}</Text>}
+        </View>
+        <Text numberOfLines={1} style={[s.headline, compact && s.smaller]}>{guide?.now || title}</Text>
+      </View>
+      {!!guide?.next && !compact && <View style={s.next}>
+        <Text style={s.nextLabel}>SIRADAKİ{nextStart && '   ·   ' + nextStart}</Text>
+        <Text numberOfLines={1} style={s.nextTitle}>{guide.next}</Text>
       </View>}
     </View>
-    {!!guide?.now && <View style={s.info}>
-      <View style={s.line}>
-        <Text numberOfLines={1} style={s.headline}>{guide.now}</Text>
-        {!!guide.next && <Text numberOfLines={1} style={s.upNext}>Sıradaki    <Text style={s.next}>{guide.next}</Text></Text>}
-      </View>
-      {time && <View style={s.line}>
-        <Text style={s.time}>{time.range}</Text>
-        <View style={s.track}><View style={[s.fill, {width: time.width}]}/></View>
-        <Text style={s.time}>{time.remaining} dk kaldı</Text>
-      </View>}
-    </View>}
+    {time && <PlayerTimeline live start={time.range} end={time.remaining + ' dk kaldı'} width={time.width}/>}
   </>;
 }
 
-const GuideCard = memo(function GuideCard({item, program, range, progress, current, preferred, focus, select}) {
+const GuideCard = memo(function GuideCard({item, program, artwork, range, progress, current, preferred, focus, select}) {
+  const [failed, setFailed] = useState(null);
+  const showArt = artwork && failed !== artwork;
   return <TvControl label={'Kanal ' + item.title} selected={current} preferred={preferred}
     accessibilityHint={program}
     onFocus={() => focus(item)} onPress={() => select(item.id)} focusStyle={s.focus}
     style={focused => [s.card, focused && s.bright]}>
-    {focused => <>
-      <View style={s.cardTop}>
-        <StationLogo item={item}/>
-        <Text numberOfLines={1} style={[s.name, focused && s.dark]}>{item.title}</Text>
-        {current && <View style={s.dot}/>}
-      </View>
-      <Text numberOfLines={1} style={[s.program, focused && s.dark]}>{program}</Text>
-      <Text numberOfLines={1} style={[s.meta, focused && s.dim]}>{range || countryLabel(item.country)}</Text>
-      {range && <View style={s.cardTrack}><View style={[s.fill, {width: progress}]}/></View>}
+    {showArt && <>
+      <Image source={{uri: artwork}} resizeMode="cover" resizeMethod="resize" accessible={false} fadeDuration={0}
+        style={StyleSheet.absoluteFill} onError={() => setFailed(artwork)}/>
+      <Image source={shade} accessible={false} resizeMode="stretch" style={StyleSheet.absoluteFill}/>
     </>}
+    <View style={s.cardTop}>
+      <StationLogo item={item}/>
+      <Text numberOfLines={1} style={s.name}>{item.title}</Text>
+      {current && <View style={s.dot}/>}
+    </View>
+    <View style={s.copy}>
+      <Text numberOfLines={1} style={s.program}>{program}</Text>
+      <Text numberOfLines={1} style={s.meta}>{range || countryLabel(item.country)}</Text>
+    </View>
+    {range && <View style={s.cardTrack}><View style={[s.fill, {width: progress}]}/></View>}
   </TvControl>;
 });
 
@@ -101,7 +107,7 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
     const slot = guideFor?.(item);
     const time = slot && slotTime(slot);
     return <View style={{width: stride, paddingHorizontal: 6}}>
-      <GuideCard item={item} program={slot?.now || channelLabel(item)} range={time?.range} progress={time?.width}
+      <GuideCard item={item} program={slot?.now || channelLabel(item)} artwork={slot?.art} range={time?.range} progress={time?.width}
         current={index === channelIndex} preferred={shown && index === target} focus={focus} select={select}/>
     </View>;
   }, [stride, guideFor, channelIndex, shown, target, focus, select]);
@@ -110,12 +116,12 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
     onShow={() => setShown(true)} onRequestClose={close}>
     <View style={s.overlay}>
       <Image source={shade} accessible={false} resizeMode="stretch" style={s.shade}/>
-      <View style={s.watching}>
-        <View style={s.dot}/>
-        <Text numberOfLines={1} style={s.watchingTitle}>CANLI    {playing?.title}</Text>
-      </View>
       <View style={s.heading}>
         <Text accessibilityRole="header" style={s.headingText}>Şimdi yayında</Text>
+        <View style={s.watching}>
+          <View style={s.dot}/>
+          <Text numberOfLines={1} style={s.watchingTitle}>{playing?.title}</Text>
+        </View>
         <Text style={s.legend}>OK   İzle       Geri   Kapat</Text>
       </View>
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={s.guide}>
@@ -131,40 +137,37 @@ export default function PlayerGuide({channels, channelIndex, chooseChannel, guid
 const s = StyleSheet.create({
   logo: {backgroundColor: '#fff', borderRadius: 5, padding: 3, width: 42, height: 29},
   logoArt: {width: '100%', height: '100%'},
-  bar: {position: 'absolute', top: 26, left: 36, right: 36, flexDirection: 'row', gap: 11, alignItems: 'center'},
-  space: {flex: 1},
-  channel: {flexShrink: 1, color: '#fff', fontSize: 21, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 5},
-  flag: {flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4, paddingHorizontal: 9, borderRadius: 5, backgroundColor: '#101116db'},
-  dot: {height: 7, width: 7, borderRadius: 4, backgroundColor: accent},
-  live: {color: 'white', fontSize: 11, fontWeight: '700', letterSpacing: 0.6},
-  hint: {flexDirection: 'row', gap: 7, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 7, backgroundColor: '#101116b0'},
-  arrow: {width: 15, height: 15, tintColor: 'white'},
-  hintLabel: {fontSize: 14, fontWeight: '600', color: 'white'},
-  info: {position: 'absolute', bottom: 84, left: 36, right: 36, gap: 10},
-  headline: {flex: 1, color: 'white', fontSize: 28, fontWeight: '700', letterSpacing: -0.6},
-  upNext: {color: '#d2d3d8', fontSize: 14, maxWidth: '43%'},
-  next: {fontWeight: '600', color: 'white'},
-  line: {flexDirection: 'row', gap: 14, alignItems: 'center'},
-  time: {color: 'white', fontSize: 13, fontVariant: ['tabular-nums']},
-  track: {flex: 1, height: 4, backgroundColor: '#ffffff4a', borderRadius: 2, overflow: 'hidden'},
-  fill: {height: '100%', backgroundColor: accent},
-  overlay: {flex: 1, justifyContent: 'flex-end', backgroundColor: '#05060c26', paddingBottom: 26},
-  shade: {position: 'absolute', width: '100%', height: '70%', bottom: 0},
-  watching: {position: 'absolute', left: 36, top: 26, backgroundColor: '#0c0d12d9', borderRadius: 6, flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, gap: 8, maxWidth: '80%'},
-  watchingTitle: {color: 'white', fontSize: 14, fontWeight: '600', flexShrink: 1},
-  heading: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 36, marginBottom: 12},
-  headingText: {color: 'white', fontSize: 22, letterSpacing: -0.4, fontWeight: '700'},
+  largeLogo: {width: 74, height: 53, borderRadius: 9, padding: 5},
+  info: {flexDirection: 'row', alignItems: 'center', gap: 15},
+  identity: {flex: 1, gap: 2},
+  line: {flexDirection: 'row', gap: 9, alignItems: 'center'},
+  flag: {paddingVertical: 2, paddingHorizontal: 7, borderRadius: 4, backgroundColor: '#d31435'},
+  paused: {backgroundColor: '#30343e'},
+  live: {color: '#fff', fontSize: 11, lineHeight: 15, fontWeight: '800', letterSpacing: 0.6},
+  channel: {flexShrink: 1, color: '#fff', fontSize: 16, fontWeight: '600', textShadowColor: '#000', textShadowRadius: 4},
+  headline: {color: '#fff', fontSize: 31, lineHeight: 37, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 5},
+  smaller: {fontSize: 24, lineHeight: 29},
+  next: {maxWidth: '34%', alignItems: 'flex-end', gap: 4},
+  nextLabel: {fontSize: 12, color: '#e1e2e7', letterSpacing: 1, fontWeight: '700'},
+  nextTitle: {fontSize: 18, fontWeight: '600', color: 'white'},
+  overlay: {flex: 1, justifyContent: 'flex-end', paddingBottom: 26},
+  shade: {position: 'absolute', width: '100%', height: 336, maxHeight: '100%', bottom: 0},
+  dot: {height: 8, width: 8, borderRadius: 4, backgroundColor: accent},
+  watching: {flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1},
+  watchingTitle: {color: '#fff', fontSize: 15, fontWeight: '600', flexShrink: 1},
+  heading: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 36, gap: 15, marginBottom: 13},
+  headingText: {color: '#fff', fontSize: 24, fontWeight: '700', letterSpacing: -0.4},
   legend: {fontSize: 14, color: '#f8f8fa'},
-  guide: {height: 121, marginHorizontal: 30},
-  list: {height: 121},
-  card: {height: 119, backgroundColor: '#1a1b23f2', borderRadius: 10, padding: 12, gap: 5, overflow: 'hidden'},
-  bright: {backgroundColor: '#f9fafb'},
-  focus: {borderColor: accent, borderWidth: 2},
-  cardTop: {flexDirection: 'row', gap: 7, alignItems: 'center', height: 29, marginBottom: 4},
-  name: {flex: 1, fontSize: 14, fontWeight: '600', color: '#e0e1e6'},
+  guide: {height: 133, marginHorizontal: 30},
+  list: {height: 133},
+  card: {height: 131, backgroundColor: '#1b1e27', borderRadius: 10, padding: 12, justifyContent: 'space-between', overflow: 'hidden'},
+  bright: {backgroundColor: '#303542'},
+  focus: {borderColor: '#fff', borderWidth: 3, padding: 11},
+  cardTop: {flexDirection: 'row', gap: 7, alignItems: 'center', height: 29},
+  name: {flex: 1, fontSize: 15, fontWeight: '700', color: 'white', textShadowColor: '#000', textShadowRadius: 5},
+  copy: {gap: 3, marginBottom: 2},
   program: {fontSize: 17, fontWeight: '700', color: 'white'},
-  meta: {fontSize: 13, color: '#c4c5cf', fontVariant: ['tabular-nums']},
-  dark: {color: '#0d0e15'},
-  dim: {color: '#464755'},
+  meta: {fontSize: 13, color: '#d3d5de', fontVariant: ['tabular-nums']},
   cardTrack: {height: 4, position: 'absolute', bottom: 0, width: '100%', left: 0, backgroundColor: '#88889955'},
+  fill: {height: '100%', backgroundColor: accent},
 });

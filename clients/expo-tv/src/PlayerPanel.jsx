@@ -57,7 +57,12 @@ export default function PlayerPanel({
           <Action label="Paneli kapat" icon="close" variant="quiet" onPress={close}/>
         </View>
         {mode === 'volume' && <>
-          <Text style={styles.level} accessibilityLiveRegion="polite">%{options.volume}</Text>
+          <View style={styles.meter}>
+            <View style={styles.levelTrack}>
+              <View style={[styles.levelFill, {width: options.volume + '%'}]}/>
+            </View>
+            <Text style={styles.level} accessibilityLiveRegion="polite">%{options.volume}</Text>
+          </View>
           <View style={styles.settingsRow}>
             <Action title="Azalt" label="Sesi azalt" disabled={options.volume === 0}
               onPress={() => setVolume(Math.max(0, options.volume - 10))}/>
@@ -71,7 +76,7 @@ export default function PlayerPanel({
           {!live && <>
             <Text style={styles.note}>Oynatma hızı</Text>
             <View style={styles.settingsRow}>
-              {speeds.map(speed => <Action key={speed} title={String(speed).replace('.', ',') + '×'}
+              {speeds.map(speed => <Action variant="pill" key={speed} title={String(speed).replace('.', ',') + '×'}
                 selected={options.speed === speed} preferred={shown && options.speed === speed}
                 onPress={() => changeOptions(previous => ({...previous, speed}))}/>)}
             </View>
@@ -86,9 +91,9 @@ export default function PlayerPanel({
           </>}
           <Text style={styles.note}>Görüntü boyutu</Text>
           <View style={styles.settingsRow}>
-            <Action title="Ekrana sığdır" selected={!options.fillScreen} preferred={shown && live && !settingOrigin && !options.fillScreen}
+            <Action variant="pill" title="Ekrana sığdır" selected={!options.fillScreen} preferred={shown && live && !settingOrigin && !options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: false}))}/>
-            <Action title="Ekranı doldur" selected={options.fillScreen} preferred={shown && live && !settingOrigin && options.fillScreen}
+            <Action variant="pill" title="Ekranı doldur" selected={options.fillScreen} preferred={shown && live && !settingOrigin && options.fillScreen}
               onPress={() => changeOptions(previous => ({...previous, fillScreen: true}))}/>
           </View>
         </>}
@@ -113,17 +118,20 @@ export default function PlayerPanel({
 const styles = StyleSheet.create({
   overlay: {flex: 1, backgroundColor: '#05061042', justifyContent: 'flex-end', alignItems: 'flex-end', paddingHorizontal: 36, paddingBottom: 28, paddingTop: 28},
   panel: {
-    width: 416, maxWidth: '100%', maxHeight: '100%', gap: 12, padding: 18,
-    backgroundColor: '#101119f7', borderColor: '#ffffff29', borderWidth: 1, borderRadius: 14,
+    width: 448, maxWidth: '100%', maxHeight: '100%', gap: 13, padding: 21,
+    backgroundColor: '#10131bf9', borderColor: '#ffffff32', borderWidth: 1, borderRadius: 14,
   },
   heading: {flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'center'},
   title: {fontSize: 23, color: colors.text, fontWeight: '700', flexShrink: 1},
   list: {maxHeight: 274},
   option: {height: rowHeight, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 9},
-  activeOption: {backgroundColor: '#24252d'},
+  activeOption: {backgroundColor: '#2a2d37'},
   optionFocus: {backgroundColor: '#ad1734'},
   optionTitle: {flex: 1, color: colors.text, fontSize: 16, fontWeight: '600'},
   note: {color: colors.muted, fontSize: 14},
-  level: {color: colors.text, fontSize: 30, fontWeight: '700'},
+  meter: {flexDirection: 'row', alignItems: 'center', gap: 18},
+  levelTrack: {flex: 1, height: 6, borderRadius: 3, backgroundColor: '#ffffff32'},
+  levelFill: {height: 6, borderRadius: 3, backgroundColor: '#ff284c'},
+  level: {color: colors.text, fontSize: 23, fontWeight: '700', fontVariant: ['tabular-nums']},
   settingsRow: {flexDirection: 'row', flexWrap: 'wrap', gap: 5},
 });

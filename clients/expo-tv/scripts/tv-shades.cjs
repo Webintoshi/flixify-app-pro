@@ -24,3 +24,15 @@ for (const [name, spans] of [['home', [.48, .2]], ['live', [.63]]]) {
   }
   writeFileSync(join(__dirname, '../assets/browse', name + '-gradient.png'), PNG.sync.write(image));
 }
+
+// Keep the upper part of a video unobscured. Ease into the darker area
+// behind titles and controls even when the video is almost white.
+const player = new PNG({width: 2, height: 256});
+const alpha = [0, 4, 15, 36, 64, 98, 136, 169, 191, 204, 214, 222, 230, 237, 241, 244, 246];
+for (let y = 0; y < player.height; y++) {
+  const opacity = Math.round(255 * (1 - transmission(alpha, y / (player.height - 1))));
+  for (let x = 0; x < player.width; x++) {
+    player.data.set([7, 9, 14, opacity], (y * player.width + x) * 4);
+  }
+}
+writeFileSync(join(__dirname, '../assets/player/overlay.png'), PNG.sync.write(player));

@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, AppState, Image, Pressable, StyleSheet, Text, View, useTVEventHandler, useWindowDimensions} from 'react-native';
 import {requireNativeView} from 'expo';
 import {TvControl} from './browseControls';
+import PlayerTimeline from './PlayerTimeline';
 import PlayerPanel from './PlayerPanel';
 import PlayerGuide, {LiveInfo} from './PlayerGuide';
 import {beginPlayback, firstData, firstFrame, recovered, startupStages} from './timing';
@@ -24,7 +25,7 @@ const icons = {
   settings: require('../assets/browse/filter.png'),
   fullscreen: require('../assets/player/fullscreen.png'),
 };
-const shade = require('../assets/player/shade.png');
+const shade = require('../assets/player/overlay.png');
 const messages = {
   buffering: 'Yayın yükleniyor…',
   reconnecting: 'Canlı yayına yeniden bağlanılıyor…',
@@ -52,15 +53,22 @@ const PlayerSurface = React.forwardRef(function PlayerSurface(props, ref) {
 function Control({icon, label, onPress, onFocus, preferred, disabled, compact, ...props}) {
   const seconds = icon === 'rewind' || icon === 'forward';
   const play = icon === 'play' || icon === 'pause' || icon === 'retry';
+  const guide = icon === 'guide';
+  const expanded = !compact && (play || guide);
   return <TvControl label={label} preferred={preferred} disabled={disabled} focusable={!disabled}
     onPress={onPress} onFocus={onFocus}
-    style={focused => [styles.control, compact && styles.compact, play && styles.primary, focused && styles.focused]} {...props}>
+    style={focused => [styles.control, compact && styles.compact, expanded && styles.pill, play && styles.primary, focused && styles.focused]} {...props}>
     {focused => {
-      const tintColor = focused ? '#131217' : '#faf7fb';
+      const tintColor = focused ? '#101117' : '#fff';
       return <>
         <Image source={icons[icon]} accessible={false} resizeMode="contain"
-          style={[styles.icon, play && styles.playIcon, {tintColor}]}/>
+          style={[styles.icon, {tintColor}]}/>
         {seconds && <Text accessible={false} style={[styles.seconds, {color: tintColor}]}>10</Text>}
+        {expanded && <Text numberOfLines={1} style={[styles.buttonLabel, {color: tintColor}]}>
+          {icon === 'pause' ? 'Duraklat' : label}
+        </Text>}
+        {expanded && guide && <Image source={require('../assets/browse/down.png')} accessible={false}
+          style={[styles.arrow, {tintColor}]}/>}
       </>;
     }}
   </TvControl>;
@@ -74,16 +82,6 @@ function clock(milliseconds) {
   return hours ? hours + ':' + minutes + ':' + tail : minutes + ':' + tail;
 }
 
-function Timeline({progress}) {
-  const {positionMs, durationMs} = progress;
-  return <View style={styles.timeline} accessible accessibilityRole="progressbar" accessibilityLabel="Oynatma konumu"
-    accessibilityValue={{text: clock(positionMs) + ' / ' + clock(durationMs)}}>
-    <Text style={styles.time}>{clock(positionMs)}</Text>
-    <View style={styles.track}><View style={[styles.fill, {width: Math.min(100, positionMs * 100 / durationMs) + '%'}]}/></View>
-    <Text style={styles.time}>{clock(durationMs)}</Text>
-  </View>;
-}
-
 function channelFocus(previous, canGoBack, canGoForward) {
   if ((previous === 'previous' && canGoBack) || (previous === 'next' && canGoForward)) return previous;
   return canGoForward ? 'next' : canGoBack ? 'previous' : 'play';
@@ -94,7 +92,10 @@ export default function Player({
   channels = [], channelIndex = -1, chooseChannel, guideFor, requestGuide, onDisplayed,
   episodes, currentEpisode, chooseEpisode, nextEpisode, options, changeOptions, close,
 }) {
-  const compact = useWindowDimensions().width < 740;
+  const {width} = useWindowDimensions();
+  // An episode has four more actions than live TV. Leave space for the
+  // focused action's caption without moving the other buttons on focus.
+  const compact = width < (live ? 740 : kind === 'episode' ? 860 : 804);
   const channel = live ? channels[channelIndex] : null;
   const canBrowse = !!channel && !!chooseChannel;
   const surface = useRef(null);
@@ -194,7 +195,7 @@ export default function Player({
       onFocus={() => {
         lastControl.current = id;
         setFocusTarget(null);
-        setLabel(id === 'play' ? 'play' : title);
+        setLabel(id === 'play' || id === 'guide' ? id : title);
         scheduleHide();
       }}
       onPress={() => {
@@ -204,6 +205,9 @@ export default function Player({
         action();
       }}/>;
   }
+
+  const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
+  const hasButtonText = !compact && (label === 'play' || label === 'guide');
 
   async function openPanel(mode) {
     const operation = ++trackOperation.current;
@@ -308,20 +312,21 @@ export default function Player({
     {!visible && !panel && <Pressable accessibilityLabel="Oynatıcı kontrollerini göster" accessibilityRole="button"
       hasTVPreferredFocus focusable style={StyleSheet.absoluteFill} onPress={reveal}/>}
     {visible && !panel && <>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image source={shade} accessible={false} resizeMode="stretch" style={styles.topShade}/>
-        <Image source={shade} accessible={false} resizeMode="stretch" style={[styles.shade, live && styles.liveShade]}/>
+      <Image source={shade} accessible={false} pointerEvents="none" resizeMode="stretch" style={styles.shade}/>
+      <View style={[styles.bottom, compact && styles.narrow]}>
         {live
           ? <LiveInfo channel={channel} title={title} guide={channel && guideFor?.(channel)}
-              canBrowse={canBrowse && status !== 'expired'} paused={paused}/>
-          : <View style={styles.top}>
-              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}</Text>
-              <Text numberOfLines={2} style={styles.title}>{title}</Text>
-            </View>}
-      </View>
-      <View style={styles.bottom}>
-        {!live && progress.durationMs > 0 && <Timeline progress={progress}/>}
-        <View style={styles.controls}>
+              paused={paused} terminal={terminal} compact={compact}/>
+          : <>
+            <View style={styles.heading}>
+              <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}{paused && !terminal ? '   ·   DURAKLATILDI' : ''}</Text>
+              <Text numberOfLines={2} style={[styles.title, compact && styles.smallTitle]}>{title}</Text>
+            </View>
+            {progress.durationMs > 0 && <PlayerTimeline start={clock(progress.positionMs)} end={clock(progress.durationMs)}
+              width={Math.max(0, Math.min(100, progress.positionMs * 100 / progress.durationMs)) + '%'}
+              seekable={progress.seekable}/>}
+          </>}
+        <View style={[styles.controls, compact && styles.tight]}>
           {terminal
             ? button('play', 'retry', 'Tekrar aç', restart, status === 'expired')
             : button('play', paused ? 'play' : 'pause', playLabel, () => setPaused(value => !value))}
@@ -337,7 +342,7 @@ export default function Player({
             ? button('guide', 'guide', 'Mini rehber', () => openPanel('guide'), !canBrowse || status === 'expired')
             : button('volume', options.volume ? 'volume' : 'muted', 'Ses seviyesi', () => openPanel('volume'))}
           <Text numberOfLines={1} style={styles.controlLabel}>
-            {label === 'play' ? playLabel : label}
+            {!hasButtonText && focusCaption}
           </Text>
           {!live && button('audio', 'audio', 'Ses parçaları', () => openPanel('audio'), terminal || waiting)}
           {!live && button('subtitles', 'subtitles', 'Altyazılar', () => openPanel('subtitles'), terminal || waiting)}
@@ -366,26 +371,28 @@ export default function Player({
 const styles = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#000'},
   surface: StyleSheet.absoluteFill,
-  top: {position: 'absolute', top: 27, left: 36, right: 36, gap: 5},
-  eyebrow: {fontSize: 12, fontWeight: '800', letterSpacing: 2, color: '#fff'},
-  title: {color: '#fff', fontSize: 27, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 6},
+  heading: {gap: 3},
+  eyebrow: {fontSize: 13, fontWeight: '700', letterSpacing: 1.4, color: '#e1e2e7'},
+  title: {color: '#fff', fontSize: 31, lineHeight: 37, fontWeight: '700', letterSpacing: -0.6, textShadowColor: '#000', textShadowRadius: 5},
+  smallTitle: {fontSize: 24, lineHeight: 29},
   messageArea: {...StyleSheet.absoluteFill, justifyContent: 'center', alignItems: 'center', gap: 10},
   message: {color: '#faf6fa', fontSize: 17, backgroundColor: 'rgba(16,12,17,0.76)', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8},
-  bottom: {position: 'absolute', left: 0, right: 0, bottom: 21, paddingHorizontal: 36, gap: 14},
-  shade: {position: 'absolute', bottom: 0, width: '100%', height: 189},
-  liveShade: {height: 265},
-  topShade: {position: 'absolute', top: 0, width: '100%', height: 165, transform: [{rotate: '180deg'}]},
-  controls: {flexDirection: 'row', alignItems: 'center', gap: 7},
-  control: {width: 42, height: 42, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff13'},
-  compact: {width: 34, height: 36},
-  primary: {width: 46, height: 46, backgroundColor: '#df183c'},
+  bottom: {position: 'absolute', left: 36, right: 36, bottom: 25, gap: 14},
+  narrow: {left: 24, right: 24, bottom: 19, gap: 10},
+  shade: {position: 'absolute', bottom: 0, width: '100%', height: 312, maxHeight: '90%'},
+  controls: {flexDirection: 'row', alignItems: 'center', gap: 9},
+  tight: {gap: 4},
+  control: {
+    width: 43, height: 43, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#ffffff19',
+  },
+  compact: {width: 35, height: 35, flexShrink: 1},
+  pill: {width: 139, gap: 7},
+  primary: {backgroundColor: '#da1238'},
   focused: {backgroundColor: '#fff'},
   icon: {width: 22, height: 22},
-  playIcon: {width: 25, height: 25},
+  arrow: {width: 13, height: 13},
+  buttonLabel: {fontSize: 15, fontWeight: '700', flexShrink: 1},
   seconds: {position: 'absolute', fontSize: 8, fontWeight: '800', fontVariant: ['tabular-nums']},
-  controlLabel: {flex: 1, marginHorizontal: 9, color: '#fff', fontSize: 15, fontWeight: '500', textShadowColor: '#000', textShadowRadius: 4},
-  timeline: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  time: {color: '#fff', fontSize: 14, fontVariant: ['tabular-nums']},
-  track: {flex: 1, height: 4, backgroundColor: '#ffffff55', borderRadius: 2, overflow: 'hidden'},
-  fill: {height: '100%', backgroundColor: '#fa2547'},
+  controlLabel: {flex: 1, textAlign: 'center', color: '#f4f4f6', fontSize: 14, fontWeight: '500'},
 });
