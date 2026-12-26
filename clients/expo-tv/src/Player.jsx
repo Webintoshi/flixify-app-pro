@@ -87,9 +87,11 @@ const ControlCaption = React.forwardRef(function ControlCaption({target, compact
   useImperativeHandle(ref, () => setLabel, []);
   const focusCaption = label === 'play' ? playLabel : label === 'guide' ? 'Mini rehber' : label;
   const hasButtonText = !compact && (label === 'play' || label === 'guide');
-  return <Text numberOfLines={1} style={styles.controlLabel}>
-    {previewable && label === 'play' && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
-  </Text>;
+  return <View style={styles.captionSlot} pointerEvents="none">
+    <Text numberOfLines={1} style={styles.controlLabel}>
+      {previewable && label === 'play' && !compact ? '↑  Sahne önizlemesi' : !hasButtonText && focusCaption}
+    </Text>
+  </View>;
 });
 
 function channelFocus(previous, canGoBack, canGoForward) {
@@ -353,8 +355,12 @@ export default function Player({
       <Image source={shade} accessible={false} pointerEvents="none" resizeMode="stretch" style={styles.shade}/>
       <View style={[styles.bottom, compact && styles.narrow]}>
         {live
-          ? <LiveInfo channel={channel} title={title} guide={channel && guideFor?.(channel)}
-              paused={paused} terminal={terminal} compact={compact}/>
+          // Cache only the small static programme strip while the overlay is
+          // visible. Video, full-screen shade and buttons stay outside it.
+          ? <View renderToHardwareTextureAndroid style={compact ? styles.compactProgram : styles.program}>
+              <LiveInfo channel={channel} title={title} guide={channel && guideFor?.(channel)}
+                paused={paused} terminal={terminal} compact={compact}/>
+            </View>
           : <>
             <View style={styles.heading}>
               <Text style={styles.eyebrow}>{kind === 'episode' ? 'DİZİ' : 'FİLM'}{paused && !terminal ? '   ·   DURAKLATILDI' : ''}{compact && previewable ? '    ↑ Sahne önizlemesi' : ''}</Text>
@@ -437,5 +443,9 @@ const styles = StyleSheet.create({
   arrow: {width: 13, height: 13},
   buttonLabel: {fontSize: 15, fontWeight: '700', flexShrink: 1},
   seconds: {position: 'absolute', fontSize: 8, fontWeight: '800', fontVariant: ['tabular-nums']},
-  controlLabel: {flex: 1, textAlign: 'center', color: '#f4f4f6', fontSize: 14, fontWeight: '500'},
+  program: {gap: 14},
+  compactProgram: {gap: 10},
+  // A caption change must not affect the positions of the surrounding targets.
+  captionSlot: {flex: 1, alignSelf: 'stretch'},
+  controlLabel: {...StyleSheet.absoluteFill, textAlignVertical: 'center', textAlign: 'center', color: '#f4f4f6', fontSize: 14, fontWeight: '500'},
 });
